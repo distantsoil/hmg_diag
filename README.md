@@ -17,7 +17,10 @@ on at all.
 
 You need:
 
-- A USB stick. Any size - it gets filled with small text files, nothing large.
+- A USB stick. Any size - it gets filled with small text files, nothing large. If you have
+  an older USB 2.0 stick, use that one. Some of these head units are fussy with USB 3.0
+  sticks, and one person's install only worked once they switched to an older one. It may
+  not matter for this tool, but it costs nothing.
 - NEMESIS already installed on the car. If it isn't, install it first. This stick cannot
   run on a car that has nothing on it.
 
