@@ -1,0 +1,4 @@
+# These files are copied byte-for-byte onto a USB stick and read by the head unit.
+# Any line-ending conversion would add CR bytes and break NEMESIS.sh outright,
+# so conversion is off for everything in this repository.
+* -text
