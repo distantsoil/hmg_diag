@@ -107,6 +107,16 @@ By topic, with the file each thing lands in, in brackets.
 - A list of every log file on the unit and its size, so a big one can be asked for by name.
   (`25-log-index.txt`)
 
+**The USB installer**
+
+- Whether `com.nemesis.installer` is still installed - which is what decides whether its
+  Proceed / Decline screen comes back on the next boot. (`26-android-packages.txt`)
+- Android's full package list, and the installer's receiver as `pm` describes it.
+  (`26-android-packages.txt`)
+- The installer's apk in `/data/app`, and `/storage/upgrade/NEMESISAGREEMENT`, the file the two
+  buttons write. (`26-android-packages.txt`)
+- Which receivers were handed `BOOT_COMPLETED`, out of the log. (`26-android-packages.txt`)
+
 **Crashes**
 
 - A list of crash records, tombstones and "app not responding" files. (`31-crash-index.txt`)

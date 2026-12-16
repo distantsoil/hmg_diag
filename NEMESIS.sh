@@ -296,6 +296,67 @@ done
     ls -la /data/nemesis/logs/livepatch-*.log
 } > "$D/25-log-index.txt" 2>&1
 
+# 26 - Android's view of the packages, and the USB installer's own residue. 04-packages.txt
+# is NEMESIS's own registry and cannot answer "is com.nemesis.installer still installed",
+# because the installer is an ordinary APK. That question is the whole of issue 251: the
+# installer's manifest registers BootReceiver for BOOT_COMPLETED and QUICKBOOT_POWERON
+# (installer/AndroidManifest.xml:26-33) and starts InstallerActivity unconditionally
+# (BootReceiver.java:9-16), so while the package is installed the Proceed/Decline screen
+# comes back on every boot with no stick in. It is removed by the root-side control script
+# that the first install then deletes (make_nemesis_installer.py:157), which is why
+# pressing Decline can leave it in place for good.
+# pm, ls, cat and dumpsys only, plus the proven grep forms. No awk/sed/head/tail/wc/find.
+{
+    echo "=== pm list packages, nemesis only ==="
+    pm list packages 2>>"$D/09-run.err" | grep nemesis 2>>"$D/09-run.err"
+    echo "  (nothing above means neither the installer nor the manager is installed)"
+    echo
+    echo "=== the two that matter, asked directly ==="
+    if pm list packages 2>>"$D/09-run.err" | grep -q com.nemesis.installer; then
+        echo "com.nemesis.installer : INSTALLED - this is why the prompt comes back"
+    else
+        echo "com.nemesis.installer : not installed"
+    fi
+    if pm list packages 2>>"$D/09-run.err" | grep -q com.nemesis.manager; then
+        echo "com.nemesis.manager   : installed"
+    else
+        echo "com.nemesis.manager   : not installed"
+    fi
+    echo
+    echo "=== the whole package list ==="
+    pm list packages 2>>"$D/09-run.err"
+    echo
+    echo "=== the installer's apk, which the cleanup deletes ==="
+    echo "/data/app:"
+    ls -la /data/app 2>>"$D/09-run.err"
+    echo
+    echo "=== the agreement file the two buttons write ==="
+    echo "/storage/upgrade:"
+    ls -la /storage/upgrade 2>>"$D/09-run.err"
+    if [ -f /storage/upgrade/NEMESISAGREEMENT ]; then
+        echo "NEMESISAGREEMENT, raw (1 = Proceed, 0 = Decline, absent = never answered):"
+        cat /storage/upgrade/NEMESISAGREEMENT 2>>"$D/09-run.err"
+        echo
+    else
+        echo "NEMESISAGREEMENT : MISSING"
+    fi
+    echo
+    echo "=== the installer package as pm sees it, receiver included ==="
+    if pm list packages 2>>"$D/09-run.err" | grep -q com.nemesis.installer; then
+        dumpsys package com.nemesis.installer 2>>"$D/09-run.err" | grep -i receiver
+        echo
+        dumpsys package com.nemesis.installer 2>>"$D/09-run.err" | grep -i boot_completed
+    else
+        echo "not installed, nothing to dump"
+    fi
+    echo
+    echo "=== anything in the logcat ring naming the installer ==="
+    logcat -d -v time 2>>"$D/09-run.err" | grep -i com.nemesis.installer 2>>"$D/09-run.err"
+    echo
+    echo "=== which receivers were given BOOT_COMPLETED ==="
+    logcat -d -v time 2>>"$D/09-run.err" | grep -i BOOT_COMPLETED 2>>"$D/09-run.err"
+} > "$D/26-android-packages.txt" 2>&1
+
 # 30/32 - crashes. Indexed in full, then the plausible ones copied.
 # Selection is by filename, not by content: a .gz record cannot be matched by grep at all,
 # and the big entries (ANRs, watchdog dumps) are exactly the gzipped ones. The record that
@@ -394,6 +455,15 @@ done
     echo
     echo "-- livepatch --"
     if [ -x "$N" ]; then "$N" livepatch status; else echo "CLI MISSING"; fi
+    echo
+    echo "-- the installer (the Proceed/Decline screen that reappears) --"
+    if pm list packages 2>>"$D/09-run.err" | grep -q com.nemesis.installer; then
+        echo "com.nemesis.installer : INSTALLED - this is why the prompt returns every boot"
+    else
+        echo "com.nemesis.installer : not installed"
+    fi
+    echo "NEMESIS-Installer.apk : $([ -f /data/app/NEMESIS-Installer.apk ] && echo present || echo MISSING)"
+    echo "NEMESISAGREEMENT      : $([ -f /storage/upgrade/NEMESISAGREEMENT ] && echo present || echo MISSING)"
     echo
     echo "-- space --"
     df
