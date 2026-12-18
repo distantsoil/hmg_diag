@@ -26,12 +26,12 @@ You need:
 
 ## Make the stick
 
-Get the three files from the latest release:
+Download `NEMESIS.sh` and `NEMESIS.data` from the latest release:
 
 <https://github.com/distantsoil/hmg_diag/releases/latest>
 
-Copy those three files onto the stick. Put them in the main folder - the first thing you
-see when you open the stick. Not inside another folder.
+Then copy these three files onto the stick. Put them in the main folder - the first thing
+you see when you open the stick. Not inside another folder.
 
 ```
 NEMESIS.data
