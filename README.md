@@ -50,7 +50,8 @@ lose it. If it isn't there, make one:
 3. The car asks whether to run it. Say yes - **you have one minute**. Take longer and it
    gives up and nothing happens; unplug the stick and try again.
    (If the car's screen is dead it won't ask. It just runs.)
-4. Wait about a minute.
+4. Wait. A minute is usual. Leave it longer if this car has projection logging turned on:
+   those saved logs are copied too, and unplugging early leaves them behind.
 5. Unplug the stick.
 
 Now take the stick to a computer. There is a new folder called `NEMESIS-diag-...` in the
@@ -95,6 +96,30 @@ By topic, with the file each thing lands in, in brackets.
 - The Wi-Fi and network settings. (`02-wireless.txt`)
 - The full list of network connections. (`02-wireless.txt`)
 
+**USB Wi-Fi adapters**
+
+Some USB Wi-Fi adapters show up as a wired network device, so the car's projection does not
+accept them. This file records the readings for that question. It does not decide the
+question: a normal Wi-Fi adapter and a wired one report the same hardware type, and the
+kernel's wireless list skips some Wi-Fi drivers. The bound driver name is the line to read.
+(`27-usb-wifi.txt`)
+
+- Which interfaces answer the kernel's old wireless list.
+- Every network interface, its hardware type and its address, and the USB device it is
+  plugged into, including the driver bound to that device.
+- The car's own view of Wi-Fi, of the networks, and of USB.
+- Every USB device that is plugged in, by its maker and product ids.
+- Whether the hotspot and the Wi-Fi supplicant are running.
+- Whether the HKG USB Wi-Fi Hotspot package is installed.
+- The projection choice and what it last did: the settings file, each switch, and the
+  state files. (`27-usb-wifi.txt`)
+- The Wi-Fi config files, in full. These contain the hotspot's name and password, and the
+  saved password of every network the car has joined. (`27-usb-wifi.txt`)
+- The Wi-Fi, USB and hotspot lines out of the Android log and the kernel log.
+  (`27-usb-wifi.txt`)
+- The saved projection logs, in full. These are the lines that are still there after the
+  kernel log has moved on, and they can be large. (`24-nemesis-logs/epp/`)
+
 **Logs**
 
 - NEMESIS's own log - the end of it, the same thing the Manager's Logs screen shows.
@@ -102,8 +127,10 @@ By topic, with the file each thing lands in, in brackets.
 - The whole Android log. (`21-logcat.txt`)
 - The kernel log. (`22-dmesg.txt`)
 - The Android log filtered down to NEMESIS and crashes. (`23-logcat-filtered.txt`)
-- The Manager app's own logs, in full - usually the answer to "the Manager will not open".
-  (`24-manager-logs/`)
+- Every log file on the unit, whole, in the same folders the Manager's own Logs screen puts
+  on a stick: the whole NEMESIS log (not just the end of it), the LivePatch logs, the
+  Manager's own logs - usually the answer to "the Manager will not open" - and each
+  service's log under its package's folder. (`24-nemesis-logs/`)
 - A list of every log file on the unit and its size, so a big one can be asked for by name.
   (`25-log-index.txt`)
 
@@ -132,8 +159,9 @@ By topic, with the file each thing lands in, in brackets.
 
 **What it does not collect**
 
-- It does not copy the big logs, only their names and their sizes, so a single one can be
-  asked for by name. It stays on the car.
+- It does not copy every large log on the unit. NEMESIS's own logs and the projection
+  logger's saved segments are copied whole. Anything else is listed by name and size, so
+  one file can be asked for by name, and it stays on the car.
 - It does not touch the battery, the motor, or anything outside the head unit. Nothing from
   the car's own control modules.
 - It does not connect to your phone. Phone names, and possibly numbers, can still appear
@@ -153,6 +181,8 @@ So the folder also contains things that identify the car and you:
 - the car's serial numbers
 - WiFi and Bluetooth addresses, including the names of phones that have paired
 - WiFi networks the car can see nearby
+- the password of every WiFi network the car has joined, and the name and password of the
+  hotspot the car runs
 - places the car has been, if a navigation route was running
 
 That is fine to send privately to the team. It is **not** fine to post publicly. Take a

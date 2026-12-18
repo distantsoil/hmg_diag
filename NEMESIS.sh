@@ -16,6 +16,11 @@
 # `-e`, `-n` and `-c` are NOT proven here and are avoided. There is no awk, sed, head, tail,
 # find, wc, busybox or stat. `mv` takes no options. `cmp` and `md5` ARE present - the banned
 # name is `md5sum`, and tests/pkg_livepatch_check.py:BANNED is the checked list.
+#
+# Beyond those, only what the unit already ships in PATH is used, and a command that is not
+# there shows as its own message in 09-run.err: getprop, ps, ls, cat, cp, mkdir, df, mount,
+# id, date, sync, pm, dumpsys, ifconfig, logcat, dmesg. `lsusb` is NOT one of them, so the
+# USB tree is read from /sys/bus/usb/devices directly (27-usb-wifi.txt).
 export PATH=/data/nemesis/bin:/sbin:/vendor/bin:/system/sbin:/system/bin:/system/xbin
 
 N=/system/xbin/nemesis
@@ -197,9 +202,10 @@ has() {
     ls -la /data/local/tmp/nemesis
     echo
     echo "=== is anything running ==="
-    ps | grep -i nemesis
-    ps | grep -i zygote
-    ps | grep -i system_server
+    # Brackets so each grep cannot match its own command line in ps output.
+    ps | grep -i '[n]emesis'
+    ps | grep -i '[z]ygote'
+    ps | grep -i '[s]ystem_server'
     echo
     echo "=== space ==="
     df
@@ -262,20 +268,6 @@ dmesg > "$D/22-dmesg.txt" 2>&1
     logcat -d -v time 2>>"$D/09-run.err" | grep -i FATAL
 } > "$D/23-logcat-filtered.txt" 2>&1
 
-# The Manager's own logs, whole. CrashLog.java:65 deletes one only past 256 KiB, so a
-# bounded copy could clip the newest entry, which is the one that matters. Copied one file
-# at a time: file-to-file is the proven cp form here.
-mkdir "$D/24-manager-logs"
-mkdir "$D/24-manager-logs/files"
-for f in /data/nemesis/logs/manager/*; do
-    [ -f "$f" ] || continue
-    cp "$f" "$D/24-manager-logs/${f##*/}" 2>>"$D/09-run.err"
-done
-for f in /data/data/com.nemesis.manager/files/*; do
-    [ -f "$f" ] || continue
-    cp "$f" "$D/24-manager-logs/files/${f##*/}" 2>>"$D/09-run.err"
-done
-
 # 25 - the index. Sizes only, so a specific large log can be asked for by name rather than
 # everything being copied onto a synchronous FAT stick.
 {
@@ -290,6 +282,13 @@ done
     echo
     echo "=== /data/local/tmp/nemesis ==="
     ls -la /data/local/tmp/nemesis
+    echo
+    echo "=== /data/local/tmp/nemesis/logs ==="
+    ls -la /data/local/tmp/nemesis/logs
+    echo
+    echo "=== the main log, both copies ==="
+    ls -la /data/nemesis/nemesis.log
+    ls -la /data/local/tmp/nemesis/nemesis.log
     echo
     echo "=== usb-session.log and the livepatch logs ==="
     ls -la /data/nemesis/usb-session.log
@@ -356,6 +355,116 @@ done
     echo "=== which receivers were given BOOT_COMPLETED ==="
     logcat -d -v time 2>>"$D/09-run.err" | grep -i BOOT_COMPLETED 2>>"$D/09-run.err"
 } > "$D/26-android-packages.txt" 2>&1
+
+# 27 - USB Wi-Fi adapters. Reports where the hotspot comes up and the phone joins, but
+# projection never finds a wireless interface. Raw readings only. A normal Wi-Fi interface
+# reports type 1 (ARPHRD_ETHER), the same number as Ethernet, and /proc/net/wireless only
+# lists drivers that answer the old wireless-extensions ioctl. Neither one means the
+# adapter was registered as wired. The bound driver is the `driver ->` line in each USB
+# device's own directory listing: ls of the driver symlink itself follows it and drops the name.
+{
+    echo "=== /proc/net/wireless - drivers that answer the old wireless-extensions ioctl ==="
+    cat /proc/net/wireless
+    echo
+    echo "=== /proc/net/dev - every interface the stack has ==="
+    cat /proc/net/dev
+    echo
+    echo "=== each interface: hardware type and address, and the device it hangs off ==="
+    for i in /sys/class/net/*; do
+        echo "-- ${i##*/}"
+        if [ -f "$i/type" ]; then echo "   type    = $(cat "$i/type")"; fi
+        if [ -f "$i/address" ]; then echo "   address = $(cat "$i/address")"; fi
+        if [ -e "$i/device" ]; then ls -la "$i/device"; else echo "   no device link (virtual interface)"; fi
+    done
+    echo
+    echo "=== the framework's view of wifi ==="
+    dumpsys wifi 2>>"$D/09-run.err"
+    echo
+    echo "=== the framework's view of the networks ==="
+    dumpsys connectivity 2>>"$D/09-run.err"
+    echo
+    echo "=== USB, and the adapter's own descriptors ==="
+    dumpsys usb 2>>"$D/09-run.err"
+    ls -la /sys/bus/usb/devices
+    for d in /sys/bus/usb/devices/*; do
+        echo "-- $d"
+        if [ -f "$d/idVendor" ]; then echo "   idVendor  = $(cat "$d/idVendor")"; fi
+        if [ -f "$d/idProduct" ]; then echo "   idProduct = $(cat "$d/idProduct")"; fi
+        if [ -f "$d/product" ]; then echo "   product   = $(cat "$d/product")"; fi
+        # The directory, not the driver symlink: ls follows a symlink to a directory and
+        # the driver name is the link target (`driver -> ...`).
+        ls -la "$d"
+        if [ ! -e "$d/driver" ]; then echo "   no driver bound"; fi
+    done
+    echo
+    echo "=== the hotspot and the supplicant ==="
+    # Brackets so each grep cannot match its own command line in ps output.
+    ps | grep -i '[w]pa_supplicant'
+    ps | grep -i '[h]ostapd'
+    ps | grep -i '[d]nsmasq'
+    ps | grep -i '[d]hcp'
+    echo
+    echo "=== the HKG USB Wi-Fi packages, if any ==="
+    pm list packages 2>>"$D/09-run.err" | grep -i hotspot
+    pm list packages 2>>"$D/09-run.err" | grep -i usbwifi
+    pm list packages 2>>"$D/09-run.err" | grep -i hkg
+    echo
+    echo "=== properties (the full list is also in 01-identity.txt) ==="
+    echo "-- wpa --"
+    getprop | grep -i wpa
+    echo "-- hostapd --"
+    getprop | grep -i hostapd
+    echo "-- dhcp --"
+    getprop | grep -i dhcp
+    echo "-- usb --"
+    getprop | grep -i usb
+    echo "-- wifi --"
+    getprop | grep -i wifi
+    echo "-- wlan --"
+    getprop | grep -i wlan
+    echo "-- net --"
+    getprop | grep -i net
+    echo
+    echo "=== projection choice: settings, switch definitions, last state ==="
+    echo "-- /data/nemesis/epp/settings --"
+    if [ -f /data/nemesis/epp/settings ]; then cat /data/nemesis/epp/settings; else echo "MISSING"; fi
+    echo "-- /data/nemesis/epp/switches --"
+    for f in /data/nemesis/epp/switches/*; do
+        [ -f "$f" ] || continue
+        echo "-- ${f##*/}"
+        cat "$f"
+    done
+    echo "-- /data/nemesis/epp/state --"
+    for f in /data/nemesis/epp/state/*; do
+        [ -f "$f" ] || continue
+        echo "-- ${f##*/}"
+        cat "$f"
+    done
+    echo
+    echo "=== hotspot and supplicant config (ssid and passphrase) ==="
+    for f in /data/misc/wifi/softap.conf /data/misc/wifi/wpa_supplicant.conf \
+             /data/misc/wifi/hostapd.conf /system/etc/wifi/wpa_supplicant.conf \
+             /data/nemesis/apps/usbwifi.hotspot/config/hotspot.conf \
+             /data/nemesis/packages/usbwifi.hotspot/config/hotspot.conf; do
+        echo "-- $f"
+        if [ -f "$f" ]; then cat "$f"; else echo "MISSING"; fi
+    done
+    echo "-- /data/misc/wifi --"
+    ls -la /data/misc/wifi
+    echo
+    echo "=== logcat lines for the hotspot path (from 21-logcat.txt) ==="
+    grep -i hostapd "$D/21-logcat.txt"
+    grep -i wpa_supplicant "$D/21-logcat.txt"
+    grep -i softap "$D/21-logcat.txt"
+    grep -i rtwlan "$D/21-logcat.txt"
+    echo "=== kernel lines for usb and the adapter (from 22-dmesg.txt) ==="
+    grep -i usb "$D/22-dmesg.txt"
+    grep -i wlan "$D/22-dmesg.txt"
+    grep -i rndis "$D/22-dmesg.txt"
+    echo
+    echo "=== projection logger segments (copied whole after the summary) ==="
+    ls -la /data/nemesis/epp/logs
+} > "$D/27-usb-wifi.txt" 2>&1
 
 # 30/32 - crashes. Indexed in full, then the plausible ones copied.
 # Selection is by filename, not by content: a .gz record cannot be matched by grep at all,
@@ -427,6 +536,18 @@ done
     echo "  (if that is blank, read 02-wireless.txt: toolbox ifconfig may print"
     echo "   'ip <addr> mask' rather than 'inet addr', per host.c:60)"
     echo
+    echo "interfaces in /proc/net/wireless (old wireless-extensions ioctl only):"
+    if [ -f /proc/net/wireless ]; then
+        cat /proc/net/wireless
+        # Interface rows contain a colon. The two header rows do not. Absence is one clue:
+        # a Wi-Fi driver that does not answer that ioctl is missing here too.
+        if ! grep -q : /proc/net/wireless 2>>"$D/09-run.err"; then
+            echo "  none listed. One clue, not the decision. Read 27-usb-wifi.txt."
+        fi
+    else
+        echo "  MISSING"
+    fi
+    echo
     echo "-- is NEMESIS there --"
     echo "cli        : $([ -x "$N" ] && echo present || echo MISSING)"
     echo "manager apk: $([ -f /system/app/NEMESIS.apk ] && echo present || echo MISSING)"
@@ -456,6 +577,29 @@ done
     echo "-- livepatch --"
     if [ -x "$N" ]; then "$N" livepatch status; else echo "CLI MISSING"; fi
     echo
+    echo "-- usb wi-fi --"
+    echo "packages naming a hotspot or usbwifi:"
+    P=0
+    pm list packages 2>>"$D/09-run.err" | grep -i hotspot && P=1
+    pm list packages 2>>"$D/09-run.err" | grep -i usbwifi && P=1
+    [ "$P" = 0 ] && echo "  none"
+    echo "wpa_supplicant:"
+    # The bracket keeps this grep's own command line from matching itself.
+    ps | grep -i '[w]pa_supplicant' || echo "  none"
+    echo "hostapd:"
+    ps | grep -i '[h]ostapd' || echo "  none"
+    echo "projection_net (0 auto, 1 built-in, 2 external):"
+    if [ -f /data/nemesis/epp/settings ]; then
+        grep projection_net /data/nemesis/epp/settings || echo "  none"
+    else
+        echo "  settings MISSING"
+    fi
+    if [ -f /data/nemesis/epp/state/projection_net ]; then
+        echo "last state: $(cat /data/nemesis/epp/state/projection_net)"
+    else
+        echo "last state: MISSING"
+    fi
+    echo
     echo "-- the installer (the Proceed/Decline screen that reappears) --"
     if pm list packages 2>>"$D/09-run.err" | grep -q com.nemesis.installer; then
         echo "com.nemesis.installer : INSTALLED - this is why the prompt returns every boot"
@@ -468,15 +612,18 @@ done
     echo "-- space --"
     df
     echo
-    echo "-- what this directory holds --"
+    echo "-- what this directory holds so far --"
     ls -la "$D"
+    echo "24-nemesis-logs, including the projection logger segments, is copied after this file."
     echo
     echo "-- failures while collecting (most stderr went inline instead) --"
     if [ -s "$D/09-run.err" ]; then cat "$D/09-run.err"; else echo "none"; fi
 } > "$D/10-SUMMARY.txt" 2>&1
 
-# Flush before saying it is done: only the emergency self-mount is synchronous (usb.c:661),
-# so on a normal vold mount "done" could otherwise arrive before the data is on the stick.
+# Flush the summary before the log copy. nemesis.log is appended forever (util.c log_msg)
+# and this stick is synchronous FAT, so that copy can outlast the minute the instructions
+# say to wait. An unplug during the copy still leaves 27-usb-wifi.txt and this summary.
+# Only the emergency self-mount is synchronous (usb.c:661).
 sync
 
 if [ ! -s "$D/10-SUMMARY.txt" ]; then
@@ -484,6 +631,46 @@ if [ ! -s "$D/10-SUMMARY.txt" ]; then
     echo "incomplete: $D"
     exit 1
 fi
+
+# 24 - the log tree, after the summary on purpose. Same set the Manager's Logs screen
+# copies (LogActivity.java:179 copyAll): the main log, the LivePatch logs, the Manager's
+# own and every service's. The tmp tree goes under tmp/ so a leftover
+# /data/local/tmp/nemesis/logs cannot replace the live files. *.log only below the top
+# level: logs/overrides holds LivePatch templates, not logs. File-to-file cp is the proven form.
+mkdir "$D/24-nemesis-logs"
+mkdir "$D/24-nemesis-logs/files"
+mkdir "$D/24-nemesis-logs/tmp"
+copy_logs() {
+    for f in "$1"/*; do
+        [ -f "$f" ] || continue
+        cp "$f" "$D/$2/${f##*/}" 2>>"$D/09-run.err"
+    done
+    for e in "$1"/*; do
+        [ -d "$e" ] || continue
+        for f in "$e"/*.log; do
+            [ -f "$f" ] || continue
+            [ -d "$D/$2/${e##*/}" ] || mkdir "$D/$2/${e##*/}"
+            cp "$f" "$D/$2/${e##*/}/${f##*/}" 2>>"$D/09-run.err"
+        done
+    done
+}
+copy_logs /data/nemesis/logs 24-nemesis-logs
+copy_logs /data/local/tmp/nemesis/logs 24-nemesis-logs/tmp
+copy_one /data/nemesis/nemesis.log 24-nemesis-logs/nemesis.log
+copy_one /data/local/tmp/nemesis/nemesis.log 24-nemesis-logs/nemesis.log.tmp
+for f in /data/data/com.nemesis.manager/files/*; do
+    [ -f "$f" ] || continue
+    cp "$f" "$D/24-nemesis-logs/files/${f##*/}" 2>>"$D/09-run.err"
+done
+# The kernel log rotates. The projection logger keeps the copy (seg-NNNNNN.log, older
+# ones gzipped, up to about 250MB). Whole files, after the summary, same reason as above.
+mkdir "$D/24-nemesis-logs/epp"
+for f in /data/nemesis/epp/logs/*; do
+    [ -f "$f" ] || continue
+    cp "$f" "$D/24-nemesis-logs/epp/${f##*/}" 2>>"$D/09-run.err"
+done
+
+sync
 
 echo "done: $D"
 exit 0
