@@ -83,6 +83,60 @@ By topic, with the file each thing lands in, in brackets.
 - Every system setting the head unit reports. A long list, but it is the quickest way to
   identify exactly which car this is. (`01-identity.txt`)
 
+**Passive hardware inventory**
+
+`29-hardware-inventory.txt` is a best-effort inventory of static hardware identity and
+capabilities exposed through `/proc`, `/sys`, `/dev` and existing identity data. It is
+**not an active probe and not a physically exhaustive inventory**. It is generated only
+after the primary logs and `10-SUMMARY.txt` have been collected, so a slow optional read
+cannot prevent those primary results. Its summary link is appended afterwards.
+
+It collects only:
+
+- The kernel release, bounded partition and device lists, and loaded module names without
+  module addresses. Raw `/proc/version` and live memory values are not copied.
+  (`29-hardware-inventory.txt`)
+- Exact safe CPU fields such as processor/model, hardware, board revision, architecture,
+  variant, part/revision, BogoMIPS and features. CPU `Serial` and unknown fields are not
+  copied. Optional SoC `machine`/`family`/`soc_id`/`revision` and static CPU minimum/
+  maximum frequency and driver identity are included; current frequency, governor and
+  online state are not. (`29-hardware-inventory.txt`)
+- Top-level names only from `/sys/devices`, `/sys/bus`, `/sys/class`, `/sys/block`,
+  `/sys/module` and `/dev`, plus block `size`/`ro`/`removable`/`dev`.
+  (`29-hardware-inventory.txt`)
+- Immediate class entries and direct whitelisted static attributes for input, DRM,
+  graphics, sound, video4linux, media, misc, power supply, thermal, hwmon, LEDs and
+  backlight. These include real input `id/*` and `capabilities/{ev,key,abs,rel,ff,sw,led,snd,misc}`
+  files, static IDs, `dev`, `modalias`, hardware limits and selected hardware names.
+  Live status/state/enabled, temperature, capacity, brightness, DRM modes/DPMS and
+  similar dynamic values are not read. (`29-hardware-inventory.txt`)
+
+Input `name` and `phys` are both excluded: they can expose paired-device names, Bluetooth
+addresses, MACs or other identifiers. The old `/proc/bus/input/devices` `evbit`/`keybit`
+fields are not confused with the input device's real `capabilities/` files.
+
+Directory listings default to 256 entries, `/dev` to 1024, and class/block attribute
+traversal remains capped at 256. Whitelisted file reads default to 64 lines/4096 bytes;
+`/proc/devices` and `/proc/partitions` use 256 lines/16384 bytes, and CPU input remains
+bounded at 1024 lines/65536 bytes. Module output remains capped at 256 names. Truncation
+labels state the actual cap and do not print the crossing line or entry.
+
+Required missing paths say `not exposed`; required empty/read-error results say no data
+was returned. Optional missing, unreadable, non-regular and empty attributes are silent.
+An immediate class/block entry may traverse one symlink to its device directory, and only
+direct regular-file attributes below it are read; an attribute symlink itself is not
+followed. There is no recursive device-tree walk. The inventory does not open device
+nodes, issue ioctls, rescan buses, call services, load drivers or change radio/state.
+
+Identity/build data is cross-referenced to `01-identity.txt`, network/USB details to
+`02-wireless.txt` and `27-usb-wifi.txt`, and built-in Wi-Fi evidence to
+`28-wifi-hardware.txt`; those raw reports are not duplicated here. It also omits
+`/sys/kernel/debug`, `/proc/kallsyms`, `/proc/iomem`, `/proc/ioports`, `uevent`, keys,
+passwords, serial-number attributes, MAC addresses and unknown files.
+
+**Retained hardware names can still identify the car or its owner, and the existing raw
+bundle remains sensitive.** This report does not make the folder safe to post publicly.
+
 **Whether NEMESIS is really installed**
 
 - Whether the NEMESIS command line and the Manager app are actually there. (`03-state.txt`)
@@ -104,6 +158,57 @@ By topic, with the file each thing lands in, in brackets.
 - Whether the Wi-Fi device is there, and what address it has. (`02-wireless.txt`)
 - The Wi-Fi and network settings. (`02-wireless.txt`)
 - The full list of network connections. (`02-wireless.txt`)
+- A conservative built-in module, current radio/AP and wireless-AA pairing report. It uses
+  fixed evidence labels rather than copying SSIDs, passwords, MACs, serials or phone names.
+  (`28-wifi-hardware.txt`)
+
+### Reading the Wi-Fi hardware/pairing report
+
+`28-wifi-hardware.txt` keeps three questions separate:
+
+- **Module evidence:** `present/working` requires a built-in interface or positive DHD/SDIO/
+  firmware initialization evidence. `not detected` means an explicit driver no-response
+  failure was retained (for example, DHD power-up retries exhausted); it means no responding
+  module was detected, **not** that the physical module is absent. `unknown` means the
+  evidence is insufficient. A missing `wlan0`, disabled Wi-Fi, feature/driver files, an empty
+  MAC or scan list, and `Hardware(not supported)` alone never prove physical absence.
+  External `rtwlan*` evidence is reported separately and is not built-in `wlan0` proof.
+- **Current radio/AP state:** the snapshot in `27-usb-wifi.txt`, reported independently of
+  whether the module worked earlier. `unknown` means no unambiguous state was captured.
+- **Wireless-AA pairing:** the retained request, start response and AP result are independent
+  of module presence. `not captured` means the request or response was not retained in the
+  short logcat buffer, not that it did not happen. An AP result of `enabled reported` or
+  `disabled reported` comes from `isWifiApEnable`; otherwise it is `unknown`. A successful
+  start response is not, by itself, proof of an end-to-end projection session.
+
+For the best capture, **run the stick immediately after a wireless-AA pairing attempt without
+changing the radio state**. Wireless AA is expected to move the single radio to the projection
+hotspot; leaving the state untouched preserves a failure to start the AP. This needs no ADB or
+network connection. An optional second capture with client Wi-Fi enabled can help distinguish
+client-mode/hardware behavior, but it does not replace the first capture. The retained logcat
+markers include `WirelessExplorer`, `WifiStartRequest`, `WifiStartResponse`, `WifiVersionRequest`,
+`isWifiApEnable`, `APMode`, `onWiFiConnectivityAP`, `WifiHW` and `hostapd`; their raw lines
+remain in `21-logcat.txt`, while the new report prints only fixed labels and safe statuses.
+
+### Built-in and external capability are independent
+
+These packages install universally across head units. **Do not use a missing `wlan0` alone as
+a hard install block**: some units have no built-in Wi-Fi and others use a supported dongle.
+Built-in and external capability must be assessed separately:
+
+| Case | Guidance |
+| --- | --- |
+| Working built-in | The built-in interface may be used; assess any external dongle independently. |
+| Off/unknown built-in with a supported dongle | External projection may work when the dongle also has its driver, interface and hotspot configuration. Off or unknown is not physical-absence proof. |
+| Explicit built-in failure with a supported dongle | External projection may still work. The retained failure does not prove that the built-in hardware is absent. |
+| No positive built-in evidence and no supported dongle | Projection capability is unproven with the currently exposed hardware; do not claim support or silently treat an arbitrary USB device as a dongle. |
+| Both built-in and external are present | Selection is package-specific. Check the installed projection package's documentation and use its manual **External** override when appropriate. |
+
+External selection requires **a supported dongle plus driver, interface and hotspot config**;
+an arbitrary USB network device is not sufficient. When built-in and external are both
+present, selection is package-specific: check the installed projection package's
+documentation and use its manual **External** override when appropriate. The collector
+does not automatically change radios or selection state.
 
 **USB Wi-Fi adapters**
 
