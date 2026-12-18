@@ -598,12 +598,13 @@ WLAN0=absent
 wifi_hardware_report "$D" "$WLAN0" > "$D/28-wifi-hardware.txt" 2>&1
 
 # 29 - best-effort passive hardware inventory. The optional root prefix is empty on the
-# unit and lets fixture tests use a fake /proc, /sys and /dev. Only top-level listings and
-# direct, whitelisted attributes are read; device symlinks are never walked recursively.
+# unit and lets fixture tests use a fake /proc, /sys and /dev. Only bounded top-level
+# listings and direct, whitelisted static attributes are read; there is no recursive walk.
 hi_list_dir() {
     HI_LIST_DIR=$1
-    echo "--- $HI_LIST_DIR (top-level names only) ---"
+    HI_LIST_CAP=${2:-256}
     if [ ! -d "$HI_LIST_DIR" ] || [ ! -r "$HI_LIST_DIR" ] || [ ! -x "$HI_LIST_DIR" ]; then
+        echo "--- $HI_LIST_DIR (top-level names only) ---"
         echo "not exposed"
         return 0
     fi
@@ -612,53 +613,88 @@ hi_list_dir() {
     for HI_LIST_ENTRY in "$HI_LIST_DIR"/* "$HI_LIST_DIR"/.[!.]* "$HI_LIST_DIR"/..?*; do
         [ -e "$HI_LIST_ENTRY" ] || [ -L "$HI_LIST_ENTRY" ] || continue
         HI_LIST_COUNT=$((HI_LIST_COUNT + 1))
-        if [ "$HI_LIST_COUNT" -gt 256 ]; then
+        if [ "$HI_LIST_COUNT" -gt "$HI_LIST_CAP" ]; then
             HI_LIST_TRUNCATED=1
             break
         fi
-        printf '%s\n' "${HI_LIST_ENTRY##*/}"
+        if [ "$HI_LIST_COUNT" = 1 ]; then
+            echo "--- $HI_LIST_DIR (top-level names only) ---"
+        fi
+        echo "${HI_LIST_ENTRY##*/}"
     done
     if [ "$HI_LIST_TRUNCATED" = 1 ]; then
-        echo "truncated at 256 entries; remaining names not exposed"
+        echo "truncated at $HI_LIST_CAP entries; remaining names not exposed"
     elif [ "$HI_LIST_COUNT" = 0 ]; then
+        echo "--- $HI_LIST_DIR (top-level names only) ---"
         echo "empty; no names reported"
     fi
 }
 
-# Whitelisted sysfs/procfs attributes are small text files. Bound every read anyway so an
-# unexpected file cannot flood the stick; truncation is explicit rather than a clean result.
+# Read only whitelisted regular text files. The line and byte limits include the crossing
+# line in the count but never print it. Optional missing, unsafe, empty and unreadable
+# files produce no output; required failures retain an explicit label.
 hi_file() {
     HI_FILE=$1
     HI_FILE_MODE=${2:-required}
-    if [ ! -f "$HI_FILE" ] || [ -L "$HI_FILE" ] || [ ! -r "$HI_FILE" ]; then
+    HI_FILE_MAX_LINES=${3:-64}
+    HI_FILE_MAX_BYTES=${4:-4096}
+    if [ ! -e "$HI_FILE" ] && [ ! -L "$HI_FILE" ]; then
         if [ "$HI_FILE_MODE" != optional ]; then
             echo "--- $HI_FILE ---"
             echo "not exposed"
         fi
         return 0
     fi
-    echo "--- $HI_FILE ---"
+    if [ ! -f "$HI_FILE" ] || [ -L "$HI_FILE" ] || [ ! -r "$HI_FILE" ]; then
+        if [ "$HI_FILE_MODE" != optional ]; then
+            echo "--- $HI_FILE ---"
+            echo "unreadable or non-regular; no data returned"
+        fi
+        return 0
+    fi
     HI_FILE_LINES=0
     HI_FILE_BYTES=0
     HI_FILE_TRUNCATED=0
-    HI_FILE_LINE=
-    while IFS= read -r HI_FILE_LINE || [ -n "$HI_FILE_LINE" ]; do
-        HI_FILE_LINES=$((HI_FILE_LINES + 1))
-        HI_FILE_BYTES=$((HI_FILE_BYTES + ${#HI_FILE_LINE} + 1))
-        if [ "$HI_FILE_LINES" -gt 64 ] || [ "$HI_FILE_BYTES" -gt 4096 ]; then
-            HI_FILE_TRUNCATED=1
+    HI_FILE_STARTED=0
+    HI_FILE_STATUS=0
+    while :; do
+        HI_FILE_LINE=
+        IFS= read -r HI_FILE_LINE
+        HI_FILE_STATUS=$?
+        if [ "$HI_FILE_STATUS" -ne 0 ] && [ -z "$HI_FILE_LINE" ]; then
             break
         fi
-        printf '%s\n' "$HI_FILE_LINE"
-    done < "$HI_FILE"
+        HI_FILE_NEWLINE=0
+        if [ "$HI_FILE_STATUS" = 0 ]; then HI_FILE_NEWLINE=1; fi
+        HI_FILE_LINES=$((HI_FILE_LINES + 1))
+        HI_FILE_BYTES=$((HI_FILE_BYTES + ${#HI_FILE_LINE} + HI_FILE_NEWLINE))
+        if [ "$HI_FILE_LINES" -gt "$HI_FILE_MAX_LINES" ] || [ "$HI_FILE_BYTES" -gt "$HI_FILE_MAX_BYTES" ]; then
+            HI_FILE_TRUNCATED=1
+            if [ "$HI_FILE_STARTED" = 0 ]; then echo "--- $HI_FILE ---"; fi
+            echo "truncated at $HI_FILE_MAX_LINES lines/$HI_FILE_MAX_BYTES bytes; crossing line and remaining content not exposed"
+            break
+        fi
+        if [ "$HI_FILE_STARTED" = 0 ]; then
+            echo "--- $HI_FILE ---"
+            HI_FILE_STARTED=1
+        fi
+        echo "$HI_FILE_LINE"
+        if [ "$HI_FILE_STATUS" -ne 0 ]; then break; fi
+    done < "$HI_FILE" 2>/dev/null
     if [ "$HI_FILE_TRUNCATED" = 1 ]; then
-        echo "truncated at 64 lines/4096 bytes; remaining content not exposed"
-    elif [ "$HI_FILE_LINES" = 0 ]; then
-        echo "empty; no data reported"
+        return 0
+    fi
+    if [ "$HI_FILE_STATUS" -gt 1 ]; then
+        if [ "$HI_FILE_MODE" != optional ]; then
+            if [ "$HI_FILE_STARTED" = 0 ]; then echo "--- $HI_FILE ---"; fi
+            echo "read error; no data returned as a complete result"
+        fi
+    elif [ "$HI_FILE_LINES" = 0 ] && [ "$HI_FILE_MODE" != optional ]; then
+        echo "--- $HI_FILE ---"
+        echo "empty or unreadable; no data returned"
     fi
 }
 
-# Optional class/block/CPU-frequency attributes are silent when absent or unsafe to read.
 hi_optional_file() {
     hi_file "$1" optional
 }
@@ -668,8 +704,12 @@ hi_optional_file() {
 hi_cpuinfo() {
     HI_CPU=$HI_ROOT/proc/cpuinfo
     echo "--- $HI_CPU (whitelisted fields only) ---"
-    if [ ! -f "$HI_CPU" ] || [ -L "$HI_CPU" ] || [ ! -r "$HI_CPU" ]; then
+    if [ ! -e "$HI_CPU" ] && [ ! -L "$HI_CPU" ]; then
         echo "not exposed"
+        return 0
+    fi
+    if [ ! -f "$HI_CPU" ] || [ -L "$HI_CPU" ] || [ ! -r "$HI_CPU" ]; then
+        echo "unreadable or non-regular; no data returned"
         return 0
     fi
     HI_CPU_LINES=0
@@ -697,15 +737,15 @@ hi_cpuinfo() {
             Processor|processor|'model name'|'Model Name'|Hardware|Revision|machine|\
             'CPU architecture'|'CPU variant'|'CPU part'|'CPU revision'|'CPU implementer'|\
             BogoMIPS|Features)
-                printf '%s: %s\n' "$HI_CPU_KEY" "$HI_CPU_VALUE"
+                echo "$HI_CPU_KEY: $HI_CPU_VALUE"
                 HI_CPU_FOUND=1
                 ;;
         esac
-    done < "$HI_CPU"
+    done < "$HI_CPU" 2>/dev/null
     if [ "$HI_CPU_TRUNCATED" = 1 ]; then
         echo "truncated at 1024 lines/65536 bytes; remaining content not exposed"
     elif [ "$HI_CPU_LINES" = 0 ]; then
-        echo "empty; no data reported"
+        echo "empty or unreadable; no data returned"
     elif [ "$HI_CPU_FOUND" = 0 ]; then
         echo "no whitelisted CPU fields reported; raw content withheld"
     fi
@@ -715,8 +755,12 @@ hi_cpuinfo() {
 hi_modules() {
     HI_MODULES=$HI_ROOT/proc/modules
     echo "--- $HI_MODULES (module names only) ---"
-    if [ ! -f "$HI_MODULES" ] || [ -L "$HI_MODULES" ] || [ ! -r "$HI_MODULES" ]; then
+    if [ ! -e "$HI_MODULES" ] && [ ! -L "$HI_MODULES" ]; then
         echo "not exposed"
+        return 0
+    fi
+    if [ ! -f "$HI_MODULES" ] || [ -L "$HI_MODULES" ] || [ ! -r "$HI_MODULES" ]; then
+        echo "unreadable or non-regular; no data returned"
         return 0
     fi
     HI_MOD_LINES=0
@@ -730,17 +774,17 @@ hi_modules() {
             HI_MOD_TRUNCATED=1
             break
         fi
-        printf '%s\n' "$HI_MOD_NAME"
-    done < "$HI_MODULES"
+        echo "$HI_MOD_NAME"
+    done < "$HI_MODULES" 2>/dev/null
     if [ "$HI_MOD_TRUNCATED" = 1 ]; then
         echo "truncated at 256 modules; remaining content not exposed"
     elif [ "$HI_MOD_LINES" = 0 ]; then
-        echo "empty; no data reported"
+        echo "empty or unreadable; no data returned"
     fi
 }
 
-# List one class, then read only direct attributes of each immediate entry. The attribute
-# list is supplied by the caller, so uevent, address, serial and unknown files are never read.
+# List one class, then read only direct attributes of each immediate entry. An entry may
+# be one class symlink; an attribute symlink itself is not followed. No recursive walk.
 hi_class() {
     HI_CLASS_DIR=$1
     shift
@@ -765,28 +809,25 @@ hi_class() {
 
 hardware_inventory_report() {
     HI_ROOT=$1
+    LC_ALL=C
+    export LC_ALL
     echo "Passive hardware inventory (best effort; not active or physically exhaustive)"
     echo "Required missing paths say not exposed; optional attributes are omitted; empty/truncated reads are labeled."
-    echo "Only top-level names, direct whitelisted attributes and bounded small text files are read."
-    echo "Identity/build properties: see 01-identity.txt. Mounted storage/free space: see 03-state.txt."
-    echo "Network and USB raw dumps are not duplicated: see 02-wireless.txt and 27-usb-wifi.txt."
+    echo "Only bounded top-level names, direct whitelisted static attributes and small text files are read."
+    echo "Identity/build properties remain in 01-identity.txt. Mounted storage/free space: see 03-state.txt."
+    echo "Network/USB raw dumps are not duplicated: see 02-wireless.txt and 27-usb-wifi.txt."
     echo "Built-in Wi-Fi evidence remains separate in 28-wifi-hardware.txt."
     echo
 
-    echo "=== SoC, CPU, memory, version and CPU frequency ==="
-    hi_file "$HI_ROOT/proc/version"
+    echo "=== SoC, CPU and kernel identity ==="
     hi_file "$HI_ROOT/proc/sys/kernel/osrelease"
     for HI_SOC_ATTR in machine family soc_id revision; do
-        hi_file "$HI_ROOT/sys/devices/soc0/$HI_SOC_ATTR"
+        hi_optional_file "$HI_ROOT/sys/devices/soc0/$HI_SOC_ATTR"
     done
     hi_cpuinfo
-    hi_file "$HI_ROOT/proc/meminfo"
     hi_list_dir "$HI_ROOT/sys/devices/system/cpu"
-    hi_file "$HI_ROOT/sys/devices/system/cpu/cpu0/online"
-    hi_list_dir "$HI_ROOT/sys/devices/system/cpu/cpu0/cpufreq"
-    for HI_CPU_FREQ_ATTR in cpuinfo_min_freq cpuinfo_max_freq cpuinfo_cur_freq \
-            scaling_min_freq scaling_max_freq scaling_cur_freq scaling_driver scaling_governor; do
-        hi_optional_file "$HI_ROOT/sys/devices/system/cpu/cpu0/cpufreq/$HI_CPU_FREQ_ATTR"
+    for HI_CPU_ATTR in cpuinfo_min_freq cpuinfo_max_freq scaling_driver; do
+        hi_optional_file "$HI_ROOT/sys/devices/system/cpu/cpu0/cpufreq/$HI_CPU_ATTR"
     done
     echo
 
@@ -794,12 +835,12 @@ hardware_inventory_report() {
     for HI_TOP in devices bus class block module; do
         hi_list_dir "$HI_ROOT/sys/$HI_TOP"
     done
-    hi_list_dir "$HI_ROOT/dev"
+    hi_list_dir "$HI_ROOT/dev" 1024
     echo
 
-    echo "=== Partitions, block devices, storage and loaded modules/drivers ==="
-    hi_file "$HI_ROOT/proc/partitions"
-    hi_file "$HI_ROOT/proc/devices"
+    echo "=== Partitions, block devices and loaded module names ==="
+    hi_file "$HI_ROOT/proc/partitions" required 256 16384
+    hi_file "$HI_ROOT/proc/devices" required 256 16384
     hi_modules
     HI_BLOCK_COUNT=0
     for HI_BLOCK in "$HI_ROOT"/sys/block/*; do
@@ -815,25 +856,23 @@ hardware_inventory_report() {
     done
     echo
 
-    echo "=== Selected classes and direct read-only attributes ==="
-    hi_class "$HI_ROOT/sys/class/input" name type status state enabled dev modalias \
-        properties evbit keybit absbit relbit id/vendor id/product id/version
-    hi_class "$HI_ROOT/sys/class/drm" name type status state enabled dev modalias modes dlms
-    hi_class "$HI_ROOT/sys/class/graphics" name type status state enabled dev modalias modes
-    hi_class "$HI_ROOT/sys/class/display" name type status state enabled dev modalias modes dlms
-    hi_class "$HI_ROOT/sys/class/sound" name type status state enabled dev modalias
-    hi_class "$HI_ROOT/sys/class/audio" name type status state enabled dev modalias
-    hi_class "$HI_ROOT/sys/class/video4linux" name type status state dev modalias
-    hi_class "$HI_ROOT/sys/class/camera" name type status state dev modalias
-    hi_class "$HI_ROOT/sys/class/media" name type status state dev modalias
-    hi_class "$HI_ROOT/sys/class/misc" name type status state dev modalias
-    hi_class "$HI_ROOT/sys/class/power_supply" name type status state capacity dev modalias
-    hi_class "$HI_ROOT/sys/class/thermal" name type status state temp dev modalias
-    hi_class "$HI_ROOT/sys/class/hwmon" name type status state temp dev modalias
-    hi_class "$HI_ROOT/sys/class/leds" name type status state brightness max_brightness \
-        actual_brightness dev modalias
-    hi_class "$HI_ROOT/sys/class/backlight" name type status state brightness max_brightness \
-        actual_brightness dev modalias
+    echo "=== Selected classes and direct static identity/capability attributes ==="
+    hi_class "$HI_ROOT/sys/class/input" dev modalias \
+        id/bustype id/vendor id/product id/version \
+        capabilities/ev capabilities/key capabilities/abs capabilities/rel \
+        capabilities/ff capabilities/sw capabilities/led capabilities/snd capabilities/misc
+    hi_class "$HI_ROOT/sys/class/drm" dev modalias
+    hi_class "$HI_ROOT/sys/class/graphics" name dev modalias
+    hi_class "$HI_ROOT/sys/class/sound" dev id number modalias
+    hi_class "$HI_ROOT/sys/class/video4linux" name dev modalias
+    hi_class "$HI_ROOT/sys/class/media" dev modalias model
+    hi_class "$HI_ROOT/sys/class/misc" dev modalias
+    hi_class "$HI_ROOT/sys/class/power_supply" type technology \
+        voltage_max_design current_max_design charge_full_design energy_full_design
+    hi_class "$HI_ROOT/sys/class/thermal" type max_state
+    hi_class "$HI_ROOT/sys/class/hwmon" name
+    hi_class "$HI_ROOT/sys/class/leds" max_brightness
+    hi_class "$HI_ROOT/sys/class/backlight" type max_brightness scale
     echo
 
     echo "=== Projection capability guidance (fixed guidance, not probe results) ==="
@@ -843,12 +882,11 @@ hardware_inventory_report() {
     echo "off/unknown built-in with supported dongle: external may work when driver, interface and hotspot config are present."
     echo "explicit built-in failure with supported dongle: external may still work; failure is not physical-absence proof."
     echo "no positive built-in evidence and no supported dongle: projection capability is unproven; do not claim support."
-    echo "both present: choose deliberately; Auto currently prefers wlan0 merely by existence and can choose a dead built-in over a working dongle."
-    echo "Use capability-aware selection or manual External override; this inventory makes no automatic radio changes."
+    echo "both present: selection is package-specific; check the installed projection package documentation."
+    echo "When built-in and external are both present, use the installed package's manual External override if appropriate."
+    echo "This inventory makes no automatic radio or selection changes."
     return 0
 }
-
-hardware_inventory_report "" > "$D/29-hardware-inventory.txt" 2>&1
 
 # 30/32 - crashes. Indexed in full, then the plausible ones copied.
 # Selection is by filename, not by content: a .gz record cannot be matched by grep at all,
@@ -933,7 +971,7 @@ done
     fi
     echo
     echo "-- wi-fi hardware and wireless-AA pairing --"
-    if [ -f "$D/28-wifi-hardware.txt" ]; then
+    if [ -s "$D/28-wifi-hardware.txt" ]; then
         grep '^module status:' "$D/28-wifi-hardware.txt"
         grep '^current Wi-Fi:' "$D/28-wifi-hardware.txt"
         grep '^current AP:' "$D/28-wifi-hardware.txt"
@@ -942,14 +980,7 @@ done
         grep '^pairing AP result:' "$D/28-wifi-hardware.txt"
         echo "details: 28-wifi-hardware.txt"
     else
-        echo "28-wifi-hardware.txt MISSING"
-    fi
-    echo
-    echo "-- passive hardware inventory --"
-    if [ -f "$D/29-hardware-inventory.txt" ]; then
-        echo "details: 29-hardware-inventory.txt (best effort; not active or physically exhaustive)"
-    else
-        echo "29-hardware-inventory.txt MISSING"
+        echo "28-wifi-hardware.txt MISSING or empty"
     fi
     echo
     echo "-- is NEMESIS there --"
@@ -1074,6 +1105,20 @@ for f in /data/nemesis/epp/logs/*; do
     cp "$f" "$D/24-nemesis-logs/epp/${f##*/}" 2>>"$D/09-run.err"
 done
 
+sync
+
+# 29 - optional inventory is deliberately after the summary, sync and primary log copy.
+# A slow optional read cannot prevent collection of the primary logs and summary.
+hardware_inventory_report "" > "$D/29-hardware-inventory.txt" 2>&1
+{
+    echo
+    echo "-- passive hardware inventory --"
+    if [ -s "$D/29-hardware-inventory.txt" ]; then
+        echo "details: 29-hardware-inventory.txt (best effort; not active or physically exhaustive)"
+    else
+        echo "29-hardware-inventory.txt MISSING or empty"
+    fi
+} >> "$D/10-SUMMARY.txt" 2>&1
 sync
 
 echo "done: $D"

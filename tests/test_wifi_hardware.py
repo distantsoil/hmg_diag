@@ -21,9 +21,9 @@ class WifiHardwareReportTest(unittest.TestCase):
     def report(self, logcat="", dmesg="", usb="", wlan0="absent"):
         with tempfile.TemporaryDirectory() as directory:
             capture = Path(directory)
-            (capture / "21-logcat.txt").write_text(logcat)
-            (capture / "22-dmesg.txt").write_text(dmesg)
-            (capture / "27-usb-wifi.txt").write_text(usb)
+            (capture / "21-logcat.txt").write_bytes(logcat.encode())
+            (capture / "22-dmesg.txt").write_bytes(dmesg.encode())
+            (capture / "27-usb-wifi.txt").write_bytes(usb.encode())
             result = subprocess.run(
                 ["sh", "-c", HARNESS, "sh", str(capture), wlan0],
                 check=True,
