@@ -1,0 +1,52 @@
+name: Release diagnostic stick
+
+on:
+  push:
+    branches: [master]
+
+concurrency:
+  group: diagnostic-stick-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify collector
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/test_hardware_inventory.py
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/test_wifi_hardware.py
+          sh -n NEMESIS.sh
+          git diff --check
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="diag-$(git rev-parse --short=7 "$GITHUB_SHA")"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; nothing to do."
+            exit 0
+          fi
+          if ! git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null 2>&1; then
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+          fi
+          gh release create "$tag" NEMESIS.sh NEMESIS.data \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Diag stick: $tag" \
+            --generate-notes \
+            --verify-tag
+          mkdir downloaded
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'NEMESIS.*' --dir downloaded
+          cmp NEMESIS.sh downloaded/NEMESIS.sh
+          cmp NEMESIS.data downloaded/NEMESIS.data
+          sha256sum NEMESIS.sh NEMESIS.data
