@@ -1,17 +1,22 @@
 # hmg_diag
 
-A USB stick that collects information from a Hyundai or Kia head unit, so someone can
-work out what is wrong with it.
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/distantsoil)
+
+HMG_Diag is made for the [NEMESIS](https://github.com/xwtk/hmg_nemesis/) project and is designed to collect logs to diagnose issues. 
+
+> [!CAUTION]
+> This is offered without warranty. The NEMESIS project is not part of HMG or officially endorsed. Use at your own risk. 
 
 ## What it is for
 
-Something is wrong with a car's head unit. CarPlay keeps dropping. The NEMESIS app won't
-open. An update seemed to install but nothing changed.
+The log collector stick is designed to gather a large amount of log data to help troubleshoot potential issues you may be facing
 
 This gives you a folder of information to send to whoever is helping you fix it.
 
-No laptop, no internet, no special cable. It still works when the car's screen won't turn
-on at all.
+It still works when the car's screen won't turn on at all as well. 
+
+> [!NOTE]
+> You need to use a USB 2.0 stick for anything NEMESIS related. 
 
 ## Before you start
 
