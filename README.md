@@ -104,6 +104,98 @@ By topic, with the file each thing lands in, in brackets.
 - Whether the Wi-Fi device is there, and what address it has. (`02-wireless.txt`)
 - The Wi-Fi and network settings. (`02-wireless.txt`)
 - The full list of network connections. (`02-wireless.txt`)
+- A conservative built-in module, current radio/AP and wireless-AA pairing report. It uses
+  fixed evidence labels rather than copying SSIDs, passwords, MACs, serials or phone names.
+  (`28-wifi-hardware.txt`)
+
+### Reading the Wi-Fi hardware/pairing report
+
+`28-wifi-hardware.txt` keeps three questions separate:
+
+- **Module evidence:** `present/working` requires a built-in interface or positive DHD/SDIO/
+  firmware initialization evidence. `not detected` means an explicit driver no-response
+  failure was retained (for example, DHD power-up retries exhausted); it means no responding
+  module was detected, **not** that the physical module is absent. `unknown` means the
+  evidence is insufficient. A missing `wlan0`, disabled Wi-Fi, feature/driver files, an empty
+  MAC or scan list, and `Hardware(not supported)` alone never prove physical absence.
+  External `rtwlan*` evidence is reported separately and is not built-in `wlan0` proof.
+- **Current radio/AP state:** the snapshot in `27-usb-wifi.txt`, reported independently of
+  whether the module worked earlier. `unknown` means no unambiguous state was captured.
+- **Wireless-AA pairing:** the retained request, start response and AP result are independent
+  of module presence. `not captured` means the request or response was not retained in the
+  short logcat buffer, not that it did not happen. An AP result of `enabled reported` or
+  `disabled reported` comes from `isWifiApEnable`; otherwise it is `unknown`. A successful
+  start response is not, by itself, proof of an end-to-end projection session.
+
+For the best capture, **run the stick immediately after a wireless-AA pairing attempt without
+changing the radio state**. Wireless AA is expected to move the single radio to the projection
+hotspot; leaving the state untouched preserves a failure to start the AP. This needs no ADB or
+network connection. An optional second capture with client Wi-Fi enabled can help distinguish
+client-mode/hardware behavior, but it does not replace the first capture. The retained logcat
+markers include `WirelessExplorer`, `WifiStartRequest`, `WifiStartResponse`, `WifiVersionRequest`,
+`isWifiApEnable`, `APMode`, `onWiFiConnectivityAP`, `WifiHW` and `hostapd`; their raw lines
+remain in `21-logcat.txt`, while the new report prints only fixed labels and safe statuses.
+
+### Built-in and external capability are independent
+
+These packages install universally across head units. **Do not use a missing `wlan0` alone as
+a hard install block**: some units have no built-in Wi-Fi and others use a supported dongle.
+Built-in and external capability must be assessed separately:
+
+| Case | Guidance |
+| --- | --- |
+| Working built-in | The built-in interface may be used; assess any external dongle independently. |
+| Off/unknown built-in with a supported dongle | External projection may work when the dongle also has its driver, interface and hotspot configuration. Off or unknown is not physical-absence proof. |
+| Explicit built-in failure with a supported dongle | External projection may still work. The retained failure does not prove that the built-in hardware is absent. |
+| No positive built-in evidence and no supported dongle | Projection capability is unproven with the currently exposed hardware; do not claim support or silently treat an arbitrary USB device as a dongle. |
+| Both built-in and external are present | Choose deliberately. Current projection **Auto prefers `wlan0` merely by existence** and can choose a dead built-in over a working dongle. |
+
+External selection requires **a supported dongle plus driver, interface and hotspot config**;
+an arbitrary USB network device is not sufficient. For diagnosis, use capability-aware
+selection or choose a manual **External** override yourself. The collector does not
+automatically change radios or selection state.
+
+**Passive hardware inventory**
+
+`29-hardware-inventory.txt` is a best-effort inventory of hardware exposed through passive
+`/proc`, `/sys`, `/dev` and existing identity data. It is **not an active probe and not a
+physically exhaustive inventory**. Required missing paths are marked `not exposed`, while
+missing optional attributes are omitted. Neither case is a healthy, empty or physically
+absent result.
+
+It collects only:
+
+- `/proc/version`, the kernel release, bounded `/proc/meminfo`, partition and device lists,
+  and loaded module names without module addresses. (`29-hardware-inventory.txt`)
+- Exact safe CPU fields such as processor/model, hardware, board revision, architecture,
+  variant, part/revision, BogoMIPS and features. CPU `Serial` and unknown fields are not
+  copied. Selected SoC `machine`/`family`/`soc_id`/`revision` and CPU frequency/governor
+  files are included. (`29-hardware-inventory.txt`)
+- Top-level names only from `/sys/devices`, `/sys/bus`, `/sys/class`, `/sys/block`,
+  `/sys/module` and `/dev`, plus block `size`/`ro`/`removable`/`dev`. (`29-hardware-inventory.txt`)
+- Immediate entries and direct whitelisted attributes for input, DRM/display/graphics,
+  sound/audio, camera/media/video4linux, misc, power_supply, thermal, hwmon, LEDs and
+  backlight. Attributes include name/type/status/state, capacity/temp, brightness limits,
+  modes, modalias, input capabilities/ids and related safe values listed in the script.
+  Input `phys` is excluded because it can contain Bluetooth/MAC or other identifiers.
+  (`29-hardware-inventory.txt`)
+
+Directory listings and class/block traversal are capped at 256 entries per location, small
+whitelisted text reads at 64 lines/4096 bytes, CPU input at 1024 lines/65536 bytes, and
+module output at 256 names; truncation is labeled and the crossing line or entry is not
+printed. Missing, unreadable, non-regular or symlink class/block/CPU-frequency attributes
+are silently omitted; required top-level proc/sys paths retain explicit `not exposed`
+labels. It does not recursively walk `/sys` or follow device symlinks into device trees. It
+does not open device nodes, issue ioctls, rescan buses, start services or change any setting.
+It omits `/sys/kernel/debug`, `/proc/kallsyms`, `/proc/iomem`, `/proc/ioports`, `uevent`,
+input `phys`, keys, passwords, serial-number attributes, MAC addresses and unknown files.
+Network/USB details are cross-references to `02-wireless.txt`, `27-usb-wifi.txt` and
+`28-wifi-hardware.txt`, not copied raw dumps.
+
+This inventory itself is non-destructive because it performs only directory listings and
+bounded reads of whitelisted regular text files, then writes its report to the stick. It
+writes nothing to sysfs, procfs, device nodes or other car state. **The existing raw logs
+remain sensitive**: this new report does not make the whole bundle safe to post publicly.
 
 **USB Wi-Fi adapters**
 

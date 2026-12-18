@@ -466,6 +466,390 @@ dmesg > "$D/22-dmesg.txt" 2>&1
     ls -la /data/nemesis/epp/logs
 } > "$D/27-usb-wifi.txt" 2>&1
 
+# 28 - conservative built-in Wi-Fi and retained wireless-AA pairing evidence. This is
+# deliberately after 21/22: 02 alone cannot prove physical absence. Only fixed labels are
+# printed here; raw log lines can contain SSIDs, passwords, MACs, serials and phone names.
+wifi_hardware_report() {
+    WF_DIR=$1
+    WF_WLAN0=$2
+    WF_LOG=$WF_DIR/21-logcat.txt
+    WF_KERN=$WF_DIR/22-dmesg.txt
+    WF_USB=$WF_DIR/27-usb-wifi.txt
+    WF_FW=0
+    WF_REG=0
+    WF_DHD=0
+    WF_FAIL=0
+    WF_EXT=0
+    WF_IF=0
+    if has "$WF_KERN" 'Firmware up:'; then WF_FW=1; fi
+    if has "$WF_KERN" 'Register interface \[wlan0\]'; then WF_REG=1; fi
+    if has "$WF_KERN" 'F1 signature OK'; then WF_DHD=1; fi
+    if has "$WF_KERN" 'dhd_bus_init: enable'; then WF_DHD=1; fi
+    if has "$WF_KERN" 'dhdsdio_write_vars: Download, Upload and compare of NVRAM succeeded.'; then WF_DHD=1; fi
+    if has "$WF_KERN" 'failed to power up DHD generic adapter, max retry reached'; then WF_FAIL=1; fi
+    if has "$WF_KERN" 'rtwlan' || has "$WF_LOG" 'rtwlan' || has "$WF_USB" 'rtwlan'; then WF_EXT=1; fi
+    if [ "$WF_WLAN0" = present ]; then WF_IF=1; fi
+
+    echo "Wi-Fi hardware / wireless-AA pairing (read-only classification)"
+    echo "No SSIDs, passwords, MACs, serials or phone names are copied into this report."
+    echo
+    echo "1. Module evidence (built-in radio; external USB is separate)"
+    if [ "$WF_FW" = 1 ] || [ "$WF_REG" = 1 ] || [ "$WF_DHD" = 1 ] || [ "$WF_IF" = 1 ]; then
+        WF_MODULE='present/working'
+    elif [ "$WF_FAIL" = 1 ]; then
+        WF_MODULE='not detected'
+    else
+        WF_MODULE=unknown
+    fi
+    echo "module status: $WF_MODULE"
+    case "$WF_MODULE" in
+        present/working) echo "meaning: positive built-in interface or DHD/firmware initialization evidence." ;;
+        not\ detected) echo "meaning: no responding built-in module detected; not proof of physical absence." ;;
+        *) echo "meaning: insufficient evidence; unknown is not physical absence." ;;
+    esac
+    echo "built-in wlan0 at collection: $WF_WLAN0"
+    if [ "$WF_EXT" = 1 ]; then
+        echo "external rtwlan* evidence: captured (not used as built-in wlan0 proof)"
+    else
+        echo "external rtwlan* evidence: not captured"
+    fi
+    echo "evidence (fixed labels; values omitted):"
+    [ "$WF_IF" = 1 ] && echo "  - built-in wlan0 interface present"
+    [ "$WF_FW" = 1 ] && echo "  - 22-dmesg.txt: Firmware up"
+    [ "$WF_REG" = 1 ] && echo "  - 22-dmesg.txt: Register interface [wlan0]"
+    [ "$WF_DHD" = 1 ] && echo "  - 22-dmesg.txt: successful DHD/SDIO initialization"
+    [ "$WF_FAIL" = 1 ] && echo "  - 22-dmesg.txt: failed to power up DHD generic adapter, max retry reached"
+    [ "$WF_MODULE" = unknown ] && echo "  - no positive built-in initialization or explicit no-response failure retained"
+    echo "feature XML, driver files, empty scans and Hardware(not supported) are not physical-presence proof."
+    echo
+
+    WF_WIFI=unknown
+    if has "$WF_USB" 'Wi-Fi is disabled'; then WF_WIFI=disabled; fi
+    if has "$WF_USB" 'Wi-Fi is enabled'; then
+        if [ "$WF_WIFI" = unknown ]; then WF_WIFI=enabled; else WF_WIFI=unknown; fi
+    fi
+    WF_AP=unknown
+    if has "$WF_USB" 'Wi-Fi AP is disabled'; then WF_AP=disabled; fi
+    if has "$WF_USB" 'Wi-Fi AP is enabled'; then
+        if [ "$WF_AP" = unknown ]; then WF_AP=enabled; else WF_AP=unknown; fi
+    fi
+    echo "2. Current radio/AP state (snapshot, independent of module history)"
+    echo "current built-in interface: $WF_WLAN0"
+    echo "current Wi-Fi: $WF_WIFI"
+    echo "current AP: $WF_AP"
+    echo "current-state evidence: 27-usb-wifi.txt; unknown means no unambiguous state line"
+    if has "$WF_USB" 'Hardware(not supported)'; then
+        echo "framework Hardware(not supported): captured (not physical-absence proof)"
+    else
+        echo "framework Hardware(not supported): not captured"
+    fi
+    echo
+
+    WF_START=0
+    WF_RESP=0
+    WF_VER=0
+    echo "3. Wireless-AA pairing request and AP result (retained 21-logcat.txt)"
+    echo "marker evidence (fixed labels; raw lines remain in 21-logcat.txt):"
+    for WF_MARKER in WirelessExplorer WifiStartRequest WifiStartResponse WifiVersionRequest isWifiApEnable APMode onWiFiConnectivityAP WifiHW hostapd "Sent start request"; do
+        if has "$WF_LOG" "$WF_MARKER"; then
+            echo "  $WF_MARKER: captured"
+            case "$WF_MARKER" in
+                WifiStartRequest|"Sent start request") WF_START=1 ;;
+                WifiStartResponse) WF_RESP=1 ;;
+                WifiVersionRequest) WF_VER=1 ;;
+            esac
+        else
+            echo "  $WF_MARKER: not captured"
+        fi
+    done
+    WF_REQUEST='not captured'
+    if [ "$WF_START" = 1 ] || [ "$WF_VER" = 1 ]; then WF_REQUEST=captured; fi
+    WF_SUCCESS=0
+    WF_FAILURE=0
+    if has "$WF_LOG" 'WifiStartResponse status = STATUS_SUCCESS'; then WF_SUCCESS=1; fi
+    if has "$WF_LOG" 'WifiStartResponse status = STATUS_FAILURE'; then WF_FAILURE=1; fi
+    if has "$WF_LOG" 'WifiStartResponse status = STATUS_FAILED'; then WF_FAILURE=1; fi
+    if has "$WF_LOG" 'WifiStartResponse status = STATUS_ERROR'; then WF_FAILURE=1; fi
+    WF_RESPONSE='not captured'
+    if [ "$WF_RESP" = 1 ]; then
+        WF_RESPONSE=unknown
+        if [ "$WF_SUCCESS" = 1 ] && [ "$WF_FAILURE" = 0 ]; then WF_RESPONSE=success; fi
+        if [ "$WF_FAILURE" = 1 ] && [ "$WF_SUCCESS" = 0 ]; then WF_RESPONSE=failed; fi
+    fi
+    WF_AP_TRUE=0
+    WF_AP_FALSE=0
+    if has "$WF_LOG" 'isWifiApEnable = true'; then WF_AP_TRUE=1; fi
+    if has "$WF_LOG" 'isWifiApEnable = false'; then WF_AP_FALSE=1; fi
+    WF_AP_RESULT=unknown
+    if [ "$WF_AP_TRUE" = 1 ] && [ "$WF_AP_FALSE" = 0 ]; then WF_AP_RESULT='enabled reported'; fi
+    if [ "$WF_AP_FALSE" = 1 ] && [ "$WF_AP_TRUE" = 0 ]; then WF_AP_RESULT='disabled reported'; fi
+    echo "pairing request: $WF_REQUEST"
+    echo "pairing start response: $WF_RESPONSE"
+    echo "pairing AP result: $WF_AP_RESULT"
+    [ "$WF_SUCCESS" = 1 ] && echo "evidence: 21-logcat.txt: WifiStartResponse STATUS_SUCCESS"
+    [ "$WF_FAILURE" = 1 ] && echo "evidence: 21-logcat.txt: WifiStartResponse failure status"
+    [ "$WF_AP_TRUE" = 1 ] && echo "evidence: 21-logcat.txt: isWifiApEnable = true"
+    [ "$WF_AP_FALSE" = 1 ] && echo "evidence: 21-logcat.txt: isWifiApEnable = false"
+    return 0
+}
+
+WLAN0=absent
+[ -e /sys/class/net/wlan0 ] && WLAN0=present
+wifi_hardware_report "$D" "$WLAN0" > "$D/28-wifi-hardware.txt" 2>&1
+
+# 29 - best-effort passive hardware inventory. The optional root prefix is empty on the
+# unit and lets fixture tests use a fake /proc, /sys and /dev. Only top-level listings and
+# direct, whitelisted attributes are read; device symlinks are never walked recursively.
+hi_list_dir() {
+    HI_LIST_DIR=$1
+    echo "--- $HI_LIST_DIR (top-level names only) ---"
+    if [ ! -d "$HI_LIST_DIR" ] || [ ! -r "$HI_LIST_DIR" ] || [ ! -x "$HI_LIST_DIR" ]; then
+        echo "not exposed"
+        return 0
+    fi
+    HI_LIST_COUNT=0
+    HI_LIST_TRUNCATED=0
+    for HI_LIST_ENTRY in "$HI_LIST_DIR"/* "$HI_LIST_DIR"/.[!.]* "$HI_LIST_DIR"/..?*; do
+        [ -e "$HI_LIST_ENTRY" ] || [ -L "$HI_LIST_ENTRY" ] || continue
+        HI_LIST_COUNT=$((HI_LIST_COUNT + 1))
+        if [ "$HI_LIST_COUNT" -gt 256 ]; then
+            HI_LIST_TRUNCATED=1
+            break
+        fi
+        printf '%s\n' "${HI_LIST_ENTRY##*/}"
+    done
+    if [ "$HI_LIST_TRUNCATED" = 1 ]; then
+        echo "truncated at 256 entries; remaining names not exposed"
+    elif [ "$HI_LIST_COUNT" = 0 ]; then
+        echo "empty; no names reported"
+    fi
+}
+
+# Whitelisted sysfs/procfs attributes are small text files. Bound every read anyway so an
+# unexpected file cannot flood the stick; truncation is explicit rather than a clean result.
+hi_file() {
+    HI_FILE=$1
+    HI_FILE_MODE=${2:-required}
+    if [ ! -f "$HI_FILE" ] || [ -L "$HI_FILE" ] || [ ! -r "$HI_FILE" ]; then
+        if [ "$HI_FILE_MODE" != optional ]; then
+            echo "--- $HI_FILE ---"
+            echo "not exposed"
+        fi
+        return 0
+    fi
+    echo "--- $HI_FILE ---"
+    HI_FILE_LINES=0
+    HI_FILE_BYTES=0
+    HI_FILE_TRUNCATED=0
+    HI_FILE_LINE=
+    while IFS= read -r HI_FILE_LINE || [ -n "$HI_FILE_LINE" ]; do
+        HI_FILE_LINES=$((HI_FILE_LINES + 1))
+        HI_FILE_BYTES=$((HI_FILE_BYTES + ${#HI_FILE_LINE} + 1))
+        if [ "$HI_FILE_LINES" -gt 64 ] || [ "$HI_FILE_BYTES" -gt 4096 ]; then
+            HI_FILE_TRUNCATED=1
+            break
+        fi
+        printf '%s\n' "$HI_FILE_LINE"
+    done < "$HI_FILE"
+    if [ "$HI_FILE_TRUNCATED" = 1 ]; then
+        echo "truncated at 64 lines/4096 bytes; remaining content not exposed"
+    elif [ "$HI_FILE_LINES" = 0 ]; then
+        echo "empty; no data reported"
+    fi
+}
+
+# Optional class/block/CPU-frequency attributes are silent when absent or unsafe to read.
+hi_optional_file() {
+    hi_file "$1" optional
+}
+
+# Filter cpuinfo by exact safe keys. In particular, Serial and unknown future keys are
+# never printed. The input and output are both bounded on machines with many CPUs.
+hi_cpuinfo() {
+    HI_CPU=$HI_ROOT/proc/cpuinfo
+    echo "--- $HI_CPU (whitelisted fields only) ---"
+    if [ ! -f "$HI_CPU" ] || [ -L "$HI_CPU" ] || [ ! -r "$HI_CPU" ]; then
+        echo "not exposed"
+        return 0
+    fi
+    HI_CPU_LINES=0
+    HI_CPU_BYTES=0
+    HI_CPU_FOUND=0
+    HI_CPU_TRUNCATED=0
+    HI_CPU_LINE=
+    while IFS= read -r HI_CPU_LINE || [ -n "$HI_CPU_LINE" ]; do
+        HI_CPU_LINES=$((HI_CPU_LINES + 1))
+        HI_CPU_BYTES=$((HI_CPU_BYTES + ${#HI_CPU_LINE} + 1))
+        if [ "$HI_CPU_LINES" -gt 1024 ] || [ "$HI_CPU_BYTES" -gt 65536 ]; then
+            HI_CPU_TRUNCATED=1
+            break
+        fi
+        case "$HI_CPU_LINE" in
+            *:*) ;;
+            *) continue ;;
+        esac
+        HI_CPU_KEY=${HI_CPU_LINE%%:*}
+        HI_CPU_VALUE=${HI_CPU_LINE#*:}
+        HI_CPU_KEY=${HI_CPU_KEY#"${HI_CPU_KEY%%[![:space:]]*}"}
+        HI_CPU_KEY=${HI_CPU_KEY%"${HI_CPU_KEY##*[![:space:]]}"}
+        HI_CPU_VALUE=${HI_CPU_VALUE#"${HI_CPU_VALUE%%[![:space:]]*}"}
+        case "$HI_CPU_KEY" in
+            Processor|processor|'model name'|'Model Name'|Hardware|Revision|machine|\
+            'CPU architecture'|'CPU variant'|'CPU part'|'CPU revision'|'CPU implementer'|\
+            BogoMIPS|Features)
+                printf '%s: %s\n' "$HI_CPU_KEY" "$HI_CPU_VALUE"
+                HI_CPU_FOUND=1
+                ;;
+        esac
+    done < "$HI_CPU"
+    if [ "$HI_CPU_TRUNCATED" = 1 ]; then
+        echo "truncated at 1024 lines/65536 bytes; remaining content not exposed"
+    elif [ "$HI_CPU_LINES" = 0 ]; then
+        echo "empty; no data reported"
+    elif [ "$HI_CPU_FOUND" = 0 ]; then
+        echo "no whitelisted CPU fields reported; raw content withheld"
+    fi
+}
+
+# /proc/modules also carries addresses and state. Retain only the loaded module name.
+hi_modules() {
+    HI_MODULES=$HI_ROOT/proc/modules
+    echo "--- $HI_MODULES (module names only) ---"
+    if [ ! -f "$HI_MODULES" ] || [ -L "$HI_MODULES" ] || [ ! -r "$HI_MODULES" ]; then
+        echo "not exposed"
+        return 0
+    fi
+    HI_MOD_LINES=0
+    HI_MOD_TRUNCATED=0
+    HI_MOD_NAME=
+    HI_MOD_REST=
+    while read -r HI_MOD_NAME HI_MOD_REST || [ -n "$HI_MOD_NAME" ]; do
+        [ -n "$HI_MOD_NAME" ] || continue
+        HI_MOD_LINES=$((HI_MOD_LINES + 1))
+        if [ "$HI_MOD_LINES" -gt 256 ]; then
+            HI_MOD_TRUNCATED=1
+            break
+        fi
+        printf '%s\n' "$HI_MOD_NAME"
+    done < "$HI_MODULES"
+    if [ "$HI_MOD_TRUNCATED" = 1 ]; then
+        echo "truncated at 256 modules; remaining content not exposed"
+    elif [ "$HI_MOD_LINES" = 0 ]; then
+        echo "empty; no data reported"
+    fi
+}
+
+# List one class, then read only direct attributes of each immediate entry. The attribute
+# list is supplied by the caller, so uevent, address, serial and unknown files are never read.
+hi_class() {
+    HI_CLASS_DIR=$1
+    shift
+    if [ ! -d "$HI_CLASS_DIR" ]; then
+        hi_list_dir "$HI_CLASS_DIR"
+        return 0
+    fi
+    hi_list_dir "$HI_CLASS_DIR"
+    HI_CLASS_COUNT=0
+    for HI_ENTITY in "$HI_CLASS_DIR"/*; do
+        [ -e "$HI_ENTITY" ] || continue
+        HI_CLASS_COUNT=$((HI_CLASS_COUNT + 1))
+        if [ "$HI_CLASS_COUNT" -gt 256 ]; then
+            echo "truncated at 256 class entries; remaining attributes not exposed"
+            break
+        fi
+        for HI_ATTR in "$@"; do
+            hi_optional_file "$HI_ENTITY/$HI_ATTR"
+        done
+    done
+}
+
+hardware_inventory_report() {
+    HI_ROOT=$1
+    echo "Passive hardware inventory (best effort; not active or physically exhaustive)"
+    echo "Required missing paths say not exposed; optional attributes are omitted; empty/truncated reads are labeled."
+    echo "Only top-level names, direct whitelisted attributes and bounded small text files are read."
+    echo "Identity/build properties: see 01-identity.txt. Mounted storage/free space: see 03-state.txt."
+    echo "Network and USB raw dumps are not duplicated: see 02-wireless.txt and 27-usb-wifi.txt."
+    echo "Built-in Wi-Fi evidence remains separate in 28-wifi-hardware.txt."
+    echo
+
+    echo "=== SoC, CPU, memory, version and CPU frequency ==="
+    hi_file "$HI_ROOT/proc/version"
+    hi_file "$HI_ROOT/proc/sys/kernel/osrelease"
+    for HI_SOC_ATTR in machine family soc_id revision; do
+        hi_file "$HI_ROOT/sys/devices/soc0/$HI_SOC_ATTR"
+    done
+    hi_cpuinfo
+    hi_file "$HI_ROOT/proc/meminfo"
+    hi_list_dir "$HI_ROOT/sys/devices/system/cpu"
+    hi_file "$HI_ROOT/sys/devices/system/cpu/cpu0/online"
+    hi_list_dir "$HI_ROOT/sys/devices/system/cpu/cpu0/cpufreq"
+    for HI_CPU_FREQ_ATTR in cpuinfo_min_freq cpuinfo_max_freq cpuinfo_cur_freq \
+            scaling_min_freq scaling_max_freq scaling_cur_freq scaling_driver scaling_governor; do
+        hi_optional_file "$HI_ROOT/sys/devices/system/cpu/cpu0/cpufreq/$HI_CPU_FREQ_ATTR"
+    done
+    echo
+
+    echo "=== Top-level device, bus, class, block, module and /dev names ==="
+    for HI_TOP in devices bus class block module; do
+        hi_list_dir "$HI_ROOT/sys/$HI_TOP"
+    done
+    hi_list_dir "$HI_ROOT/dev"
+    echo
+
+    echo "=== Partitions, block devices, storage and loaded modules/drivers ==="
+    hi_file "$HI_ROOT/proc/partitions"
+    hi_file "$HI_ROOT/proc/devices"
+    hi_modules
+    HI_BLOCK_COUNT=0
+    for HI_BLOCK in "$HI_ROOT"/sys/block/*; do
+        [ -e "$HI_BLOCK" ] || continue
+        HI_BLOCK_COUNT=$((HI_BLOCK_COUNT + 1))
+        if [ "$HI_BLOCK_COUNT" -gt 256 ]; then
+            echo "truncated at 256 block devices; remaining attributes not exposed"
+            break
+        fi
+        for HI_BLOCK_ATTR in size ro removable dev; do
+            hi_optional_file "$HI_BLOCK/$HI_BLOCK_ATTR"
+        done
+    done
+    echo
+
+    echo "=== Selected classes and direct read-only attributes ==="
+    hi_class "$HI_ROOT/sys/class/input" name type status state enabled dev modalias \
+        properties evbit keybit absbit relbit id/vendor id/product id/version
+    hi_class "$HI_ROOT/sys/class/drm" name type status state enabled dev modalias modes dlms
+    hi_class "$HI_ROOT/sys/class/graphics" name type status state enabled dev modalias modes
+    hi_class "$HI_ROOT/sys/class/display" name type status state enabled dev modalias modes dlms
+    hi_class "$HI_ROOT/sys/class/sound" name type status state enabled dev modalias
+    hi_class "$HI_ROOT/sys/class/audio" name type status state enabled dev modalias
+    hi_class "$HI_ROOT/sys/class/video4linux" name type status state dev modalias
+    hi_class "$HI_ROOT/sys/class/camera" name type status state dev modalias
+    hi_class "$HI_ROOT/sys/class/media" name type status state dev modalias
+    hi_class "$HI_ROOT/sys/class/misc" name type status state dev modalias
+    hi_class "$HI_ROOT/sys/class/power_supply" name type status state capacity dev modalias
+    hi_class "$HI_ROOT/sys/class/thermal" name type status state temp dev modalias
+    hi_class "$HI_ROOT/sys/class/hwmon" name type status state temp dev modalias
+    hi_class "$HI_ROOT/sys/class/leds" name type status state brightness max_brightness \
+        actual_brightness dev modalias
+    hi_class "$HI_ROOT/sys/class/backlight" name type status state brightness max_brightness \
+        actual_brightness dev modalias
+    echo
+
+    echo "=== Projection capability guidance (fixed guidance, not probe results) ==="
+    echo "Built-in and external capability are independent; missing wlan0 is not a hard install block."
+    echo "External selection requires a supported dongle plus driver, interface and hotspot config; an arbitrary USB network device is not sufficient."
+    echo "working built-in: built-in may be used; assess any external dongle independently."
+    echo "off/unknown built-in with supported dongle: external may work when driver, interface and hotspot config are present."
+    echo "explicit built-in failure with supported dongle: external may still work; failure is not physical-absence proof."
+    echo "no positive built-in evidence and no supported dongle: projection capability is unproven; do not claim support."
+    echo "both present: choose deliberately; Auto currently prefers wlan0 merely by existence and can choose a dead built-in over a working dongle."
+    echo "Use capability-aware selection or manual External override; this inventory makes no automatic radio changes."
+    return 0
+}
+
+hardware_inventory_report "" > "$D/29-hardware-inventory.txt" 2>&1
+
 # 30/32 - crashes. Indexed in full, then the plausible ones copied.
 # Selection is by filename, not by content: a .gz record cannot be matched by grep at all,
 # and the big entries (ANRs, watchdog dumps) are exactly the gzipped ones. The record that
@@ -546,6 +930,26 @@ done
         fi
     else
         echo "  MISSING"
+    fi
+    echo
+    echo "-- wi-fi hardware and wireless-AA pairing --"
+    if [ -f "$D/28-wifi-hardware.txt" ]; then
+        grep '^module status:' "$D/28-wifi-hardware.txt"
+        grep '^current Wi-Fi:' "$D/28-wifi-hardware.txt"
+        grep '^current AP:' "$D/28-wifi-hardware.txt"
+        grep '^pairing request:' "$D/28-wifi-hardware.txt"
+        grep '^pairing start response:' "$D/28-wifi-hardware.txt"
+        grep '^pairing AP result:' "$D/28-wifi-hardware.txt"
+        echo "details: 28-wifi-hardware.txt"
+    else
+        echo "28-wifi-hardware.txt MISSING"
+    fi
+    echo
+    echo "-- passive hardware inventory --"
+    if [ -f "$D/29-hardware-inventory.txt" ]; then
+        echo "details: 29-hardware-inventory.txt (best effort; not active or physically exhaustive)"
+    else
+        echo "29-hardware-inventory.txt MISSING"
     fi
     echo
     echo "-- is NEMESIS there --"
