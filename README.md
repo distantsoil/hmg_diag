@@ -24,10 +24,11 @@ It still works when the car's screen won't turn on at all as well.
 
 You need:
 
-- A USB stick. Any size - it gets filled with small text files, nothing large. If you have
-  an older USB 2.0 stick, use that one. Some of these head units are fussy with USB 3.0
-  sticks, and one person's install only worked once they switched to an older one. It may
-  not matter for this tool, but it costs nothing.
+- A USB stick with free space for the logs. Most files are small, but the projection
+  logger's saved segments can be large (up to about 250MB) and are copied whole. If you
+  have an older USB 2.0 stick, use that one. Some of these head units are fussy with USB
+  3.0 sticks, and one person's install only worked once they switched to an older one. It
+  may not matter for this tool, but it costs nothing.
 - NEMESIS already installed on the car. If it isn't, install it first. This stick cannot
   run on a car that has nothing on it.
 
@@ -243,12 +244,16 @@ kernel's wireless list skips some Wi-Fi drivers. The bound driver name is the li
 - The whole Android log. (`21-logcat.txt`)
 - The kernel log. (`22-dmesg.txt`)
 - The Android log filtered down to NEMESIS and crashes. (`23-logcat-filtered.txt`)
-- Every log file on the unit, whole, in the same folders the Manager's own Logs screen puts
-  on a stick: the whole NEMESIS log (not just the end of it), the LivePatch logs, the
-  Manager's own logs - usually the answer to "the Manager will not open" - and each
-  service's log under its package's folder. (`24-nemesis-logs/`)
-- A list of every log file on the unit and its size, so a big one can be asked for by name.
-  (`25-log-index.txt`)
+- Every NEMESIS log file on the unit, whole, in the same folders the Manager's own Logs
+  screen puts on a stick: the whole NEMESIS log (not just the end of it), the LivePatch
+  logs, the Manager's own logs - usually the answer to "the Manager will not open" - and
+  each service's log under its package's folder. (`24-nemesis-logs/`)
+- Everything in the known log locations is copied whole, not trimmed: the whole Android
+  and kernel logs, all NEMESIS/Manager/LivePatch/service logs, the projection logger's
+  saved segments including older gzipped ones, and crash records. A large log is not
+  skipped.
+- A list of the log files found on the unit and their sizes, so you can see what was
+  available. (`25-log-index.txt`)
 
 **The USB installer**
 
@@ -275,9 +280,9 @@ kernel's wireless list skips some Wi-Fi drivers. The bound driver name is the li
 
 **What it does not collect**
 
-- It does not copy every large log on the unit. NEMESIS's own logs and the projection
-  logger's saved segments are copied whole. Anything else is listed by name and size, so
-  one file can be asked for by name, and it stays on the car.
+- It does not crawl the whole head unit for unrelated files outside the known log
+  locations. Within those locations, every log is copied whole, however large; unrelated
+  files stay on the car.
 - It does not touch the battery, the motor, or anything outside the head unit. Nothing from
   the car's own control modules.
 - It does not connect to your phone. Phone names, and possibly numbers, can still appear
