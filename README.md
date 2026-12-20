@@ -1,5 +1,7 @@
 # hmg_diag
 
+![HMG Diag social preview](social-preview.png)
+
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/distantsoil)
 
 HMG_Diag is made for the [NEMESIS](https://github.com/xwtk/hmg_nemesis/) project and is designed to collect logs to diagnose issues. 
