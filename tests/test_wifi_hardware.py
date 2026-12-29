@@ -18,12 +18,17 @@ wifi_hardware_report \"$1\" \"$2\"
 
 
 class WifiHardwareReportTest(unittest.TestCase):
-    def report(self, logcat="", dmesg="", usb="", wlan0="absent"):
+    def report(self, logcat="", dmesg="", usb="", wlan0="absent", retained=None):
         with tempfile.TemporaryDirectory() as directory:
             capture = Path(directory)
             (capture / "21-logcat.txt").write_bytes(logcat.encode())
             (capture / "22-dmesg.txt").write_bytes(dmesg.encode())
             (capture / "27-usb-wifi.txt").write_bytes(usb.encode())
+            if retained:
+                crash = capture / "32-crash"
+                crash.mkdir()
+                for name, content in retained.items():
+                    (crash / name).write_bytes(content.encode())
             result = subprocess.run(
                 ["sh", "-c", HARNESS, "sh", str(capture), wlan0],
                 check=True,
@@ -109,6 +114,69 @@ class WifiHardwareReportTest(unittest.TestCase):
         external_only = self.report(dmesg="rtwlan0: firmware loaded\n", wlan0="absent")
         self.assertIn("module status: unknown", external_only)
         self.assertIn("external rtwlan* evidence: captured", external_only)
+
+    def test_retained_dhd_failure_is_not_detected_when_current_boot_is_quiet(self):
+        output = self.report(
+            dmesg="usb 2-1: new high-speed USB device\n",
+            retained={
+                "log_18.txt": (
+                    "ssid=SecretNetwork password=SecretPass MAC=001122334455\n"
+                    "<4>[ 30.186034] failed to power up DHD generic adapter, max retry reached**\n"
+                )
+            },
+        )
+        self.assertIn("module status: not detected", output)
+        self.assertIn(
+            "32-crash retained logs: failed to power up DHD generic adapter, max retry reached",
+            output,
+        )
+        self.assertIn("not proof of physical absence", output)
+        for secret in ("SecretNetwork", "SecretPass", "001122334455"):
+            self.assertNotIn(secret, output)
+
+    def test_retained_dhd_success_is_positive_with_quiet_current_boot(self):
+        output = self.report(
+            retained={
+                "log_07.txt": (
+                    "<4>[ 10.030556] Firmware up: op_mode=0x0005, MAC=cc:88:26:b8:d4:bf\n"
+                    "<4>[ 10.031000] Register interface [wlan0]  MAC=cc:88:26:b8:d4:bf\n"
+                )
+            }
+        )
+        self.assertIn("module status: present/working", output)
+        self.assertIn("32-crash retained logs: positive DHD/SDIO initialization evidence", output)
+        self.assertNotIn("cc:88:26:b8:d4:bf", output)
+
+    def test_current_boot_evidence_wins_over_retained_history(self):
+        failure = {"log_18.txt": "failed to power up DHD generic adapter, max retry reached**\n"}
+        positive = {"log_07.txt": "Firmware up: op_mode=0x0005\n"}
+        current_positive = self.report(
+            dmesg="Firmware up: op_mode=0x0005\n",
+            retained=failure,
+        )
+        self.assertIn("module status: present/working", current_positive)
+        current_failure = self.report(
+            dmesg="failed to power up DHD generic adapter, max retry reached\n",
+            retained=positive,
+        )
+        self.assertIn("module status: not detected", current_failure)
+
+    def test_conflicting_retained_boots_stay_unknown(self):
+        output = self.report(
+            retained={
+                "log_07.txt": "Firmware up: op_mode=0x0005\n",
+                "log_18.txt": "failed to power up DHD generic adapter, max retry reached**\n",
+            }
+        )
+        self.assertIn("module status: unknown", output)
+        self.assertIn("32-crash retained logs: positive DHD/SDIO initialization evidence", output)
+        self.assertIn(
+            "32-crash retained logs: failed to power up DHD generic adapter, max retry reached",
+            output,
+        )
+        self.assertNotIn(
+            "no positive built-in initialization or explicit no-response failure retained", output
+        )
 
 
 if __name__ == "__main__":

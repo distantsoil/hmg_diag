@@ -632,6 +632,22 @@ wifi_hardware_report() {
     if has "$WF_KERN" 'rtwlan' || has "$WF_LOG" 'rtwlan' || has "$WF_USB" 'rtwlan'; then WF_EXT=1; fi
     if [ "$WF_WLAN0" = present ]; then WF_IF=1; fi
 
+    # Earlier boots survive only in the retained 32-crash copies; the current dmesg ring
+    # may be quiet because Wi-Fi was never toggled in this boot.
+    WF_RET_POS=0
+    WF_RET_FAIL=0
+    for WF_RETF in "$WF_DIR"/32-crash/log_*.txt "$WF_DIR"/32-crash/kernel_*.txt; do
+        [ -f "$WF_RETF" ] || continue
+        if has "$WF_RETF" 'Firmware up:' || has "$WF_RETF" 'Register interface \[wlan0\]' || \
+           has "$WF_RETF" 'F1 signature OK' || has "$WF_RETF" 'dhd_bus_init: enable' || \
+           has "$WF_RETF" 'dhdsdio_write_vars: Download, Upload and compare of NVRAM succeeded.'; then
+            WF_RET_POS=1
+        fi
+        if has "$WF_RETF" 'failed to power up DHD generic adapter, max retry reached'; then
+            WF_RET_FAIL=1
+        fi
+    done
+
     echo "Wi-Fi hardware / wireless-AA pairing (read-only classification)"
     echo "No SSIDs, passwords, MACs, serials or phone names are copied into this report."
     echo
@@ -639,6 +655,10 @@ wifi_hardware_report() {
     if [ "$WF_FW" = 1 ] || [ "$WF_REG" = 1 ] || [ "$WF_DHD" = 1 ] || [ "$WF_IF" = 1 ]; then
         WF_MODULE='present/working'
     elif [ "$WF_FAIL" = 1 ]; then
+        WF_MODULE='not detected'
+    elif [ "$WF_RET_POS" = 1 ] && [ "$WF_RET_FAIL" = 0 ]; then
+        WF_MODULE='present/working'
+    elif [ "$WF_RET_FAIL" = 1 ] && [ "$WF_RET_POS" = 0 ]; then
         WF_MODULE='not detected'
     else
         WF_MODULE=unknown
@@ -661,7 +681,12 @@ wifi_hardware_report() {
     [ "$WF_REG" = 1 ] && echo "  - 22-dmesg.txt: Register interface [wlan0]"
     [ "$WF_DHD" = 1 ] && echo "  - 22-dmesg.txt: successful DHD/SDIO initialization"
     [ "$WF_FAIL" = 1 ] && echo "  - 22-dmesg.txt: failed to power up DHD generic adapter, max retry reached"
-    [ "$WF_MODULE" = unknown ] && echo "  - no positive built-in initialization or explicit no-response failure retained"
+    [ "$WF_RET_POS" = 1 ] && echo "  - 32-crash retained logs: positive DHD/SDIO initialization evidence"
+    [ "$WF_RET_FAIL" = 1 ] && echo "  - 32-crash retained logs: failed to power up DHD generic adapter, max retry reached"
+    if [ "$WF_FW" = 0 ] && [ "$WF_REG" = 0 ] && [ "$WF_DHD" = 0 ] && [ "$WF_IF" = 0 ] && \
+       [ "$WF_FAIL" = 0 ] && [ "$WF_RET_POS" = 0 ] && [ "$WF_RET_FAIL" = 0 ]; then
+        echo "  - no positive built-in initialization or explicit no-response failure retained"
+    fi
     echo "feature XML, driver files, empty scans and Hardware(not supported) are not physical-presence proof."
     echo
 
@@ -734,10 +759,6 @@ wifi_hardware_report() {
     [ "$WF_AP_FALSE" = 1 ] && echo "evidence: 21-logcat.txt: isWifiApEnable = false"
     return 0
 }
-
-WLAN0=absent
-[ -e /sys/class/net/wlan0 ] && WLAN0=present
-wifi_hardware_report "$D" "$WLAN0" > "$D/28-wifi-hardware.txt" 2>&1
 
 # 29 - best-effort passive hardware inventory. The optional root prefix is empty on the
 # unit and lets fixture tests use a fake /proc, /sys and /dev. Only bounded top-level
@@ -1034,7 +1055,8 @@ hardware_inventory_report() {
 # Selection is by filename, not by content: a .gz record cannot be matched by grep at all,
 # and the big entries (ANRs, watchdog dumps) are exactly the gzipped ones. The record that
 # explains a Manager that will not open need not mention NEMESIS either, so system_server,
-# system_app and data_app records are taken, plus every tombstone and every ANR.
+# system_app and data_app records are taken, plus every tombstone and every ANR, plus the
+# retained boot/kernel logs the Wi-Fi module report reads (see 28 below).
 # A .gz is copied whole on purpose: cp is binary-safe, and truncating it would make it
 # unreadable.
 {
@@ -1051,6 +1073,7 @@ hardware_inventory_report() {
 mkdir "$D/32-crash"
 for f in /data/system/dropbox/*system_server* /data/system/dropbox/*system_app* \
          /data/system/dropbox/*data_app* /data/system/dropbox/*anr* \
+         /data/system/dropbox/log_*.txt /data/system/dropbox/kernel_*.txt \
          /data/tombstones/tombstone_* /data/anr/*; do
     [ -f "$f" ] || continue
     cp "$f" "$D/32-crash/${f##*/}" 2>>"$D/09-run.err"
@@ -1062,6 +1085,11 @@ for f in /data/system/dropbox/*; do
         cp "$f" "$D/32-crash/${f##*/}" 2>>"$D/09-run.err"
     fi
 done
+
+# 28 runs after the crash copies so retained boot logs can answer module evidence.
+WLAN0=absent
+[ -e /sys/class/net/wlan0 ] && WLAN0=present
+wifi_hardware_report "$D" "$WLAN0" > "$D/28-wifi-hardware.txt" 2>&1
 
 # 10 - the summary, written last. Everything above is evidence; this is what a person reads
 # first. Anything unreadable says MISSING rather than printing nothing, because a blank
