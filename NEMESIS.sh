@@ -70,8 +70,8 @@ done
 # stderr to the stick as well, so a run that dies half way leaves its own error. Below this
 # point no command that matters sends stderr to /dev/null: a failed search must leave its
 # message in 09-run.err rather than look like a search that found nothing. The only
-# exceptions are the two date probes at the top, above this line, whose failure is expected
-# and handled - and whose stderr cannot come here anyway, because $D does not exist yet.
+# exceptions are the date probes above, the filtered LivePatch probes and the optional
+# hardware inventory. Tool output from those probes is not safe to include verbatim.
 exec 2>>"$D/09-run.err"
 
 # Written first, before anything else can fail. Present means the script ran; absent means
@@ -234,6 +234,148 @@ has() {
     echo "=== versions this NEMESIS refuses ==="
     if [ -x "$N" ]; then "$N" blacklist; else echo "CLI MISSING"; fi
 } > "$D/04-packages.txt" 2>&1
+
+# 30 - passive LivePatch evidence. Capture retained work before the long log copies.
+# BEGIN livepatch report
+lp_md5() {
+    case "$1" in *[!0123456789abcdef]*) return 1 ;; esac
+    [ "${#1}" -eq 32 ]
+}
+
+lp_target() {
+    case "$1" in
+        /system/lib/libCarPlayCore.so|/system/lib/libCarPlayUtils.so|\
+        /system/app/Launcher_WP3.odex|/system/app/HKMC_DiPO.odex) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Bound the input even if a record has no newline. Only parse complete records.
+lp_read() {
+    [ ! -L "$1" ] && [ -f "$1" ] && [ -r "$1" ] || return 0
+    dd if="$1" bs="$2" count=1 2>/dev/null
+}
+
+lp_failure() {
+    while IFS= read -r line; do
+        case "$line" in
+            'libCarPlayCore.so: patching failed, see livepatch-homeroute.log'*) reason=core-no-reason ;;
+            'libCarPlayUtils.so: patching failed, see livepatch-homeroute.log'*) reason=utils-no-reason ;;
+            'libCarPlayCore.so: patching failed: HomeRoute: unsupported CarPlay receiver (core); install refused.'*|\
+            'libCarPlayUtils.so: patching failed: HomeRoute: unsupported CarPlay receiver (utils); install refused.'*) reason=receiver-refused ;;
+            'libCarPlayCore.so: patching failed: HomeRoute: output validation failed'*|\
+            'libCarPlayUtils.so: patching failed: HomeRoute: output validation failed'*) reason=output-validation ;;
+            'Launcher_WP3: porting failed, see livepatch-homeroute.log'*) reason=launcher-port ;;
+            'HKMC_DiPO: porting failed, see livepatch-homeroute.log'*) reason=dipo-port ;;
+            *) continue ;;
+        esac
+        echo "homeroute failure=$reason"
+        break
+    done
+}
+
+lp_job() {
+    id= action= state= rc=
+    while IFS= read -r line; do
+        case "$line" in
+            id=homeroute) id=homeroute ;;
+            action=install|action=uninstall|action=repair|action=restore) action=${line#action=} ;;
+            state=queued|state=running|state=failed|state=interrupted) state=${line#state=} ;;
+            rc=*) rc=${line#rc=} ;;
+            id=*|action=*|state=*) return 1 ;;
+        esac
+    done
+    [ "$id" = homeroute ] && [ -n "$action" ] && [ -n "$state" ] || return 1
+    case "$rc" in
+        0|[1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ;;
+        *) return 1 ;;
+    esac
+    number=${1##*/}
+    echo "homeroute job=${number%.job} action=$action state=$state rc=$rc"
+    if [ "$state" = failed ]; then
+        lp_read "${1%.job}.out" 65536 | lp_failure
+    fi
+    return 0
+}
+
+lp_version() {
+    IFS= read -r line && [ "$line" = '[livepatch]' ] || return 0
+    id= version=
+    while IFS= read -r line; do
+        case "$line" in
+            '['*) break ;;
+            id=*) id=${line#id=} ;;
+            version=*) version=${line#version=} ;;
+        esac
+    done
+    [ "$id" = homeroute ] && [ "${#version}" -le 32 ] || return 0
+    case "$version" in
+        .*|*.|*..*|*[!0123456789.]*) ;;
+        *.*) echo "homeroute version=$version" ;;
+    esac
+}
+
+livepatch_report() {
+    # Only the synthetic probe uses unescaped pipes in shell trim patterns.
+    row='core|old|new'
+    if [ "${row%%|*}" = core ] && [ "${row#*|}" = 'old|new' ]; then
+        echo "pipe-trim=literal"
+    else
+        echo "pipe-trim=pattern"
+    fi
+
+    # A visible library may itself be a LivePatch farm link.
+    for lib in libCarPlayCore.so libCarPlayUtils.so; do
+        file="$1/system/lib/$lib"
+        visible=unavailable
+        if [ -f "$file" ] && result=$(md5 "$file" 2>/dev/null); then
+            digest=${result%% *}
+            if lp_md5 "$digest" && [ "$result" = "$digest  $file" ]; then visible=$digest; fi
+        fi
+        echo "$lib visible=$visible"
+    done
+
+    queue="$1/data/nemesis/queue"
+    found=0
+    count=0
+    if [ ! -L "$queue" ]; then
+        for job in "$queue"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].job; do
+            [ "$count" -lt 512 ] || break
+            count=$((count + 1))
+            if lp_read "$job" 4096 | lp_job "$job"; then found=1; fi
+        done
+    fi
+    if [ "$found" = 0 ]; then echo "homeroute job=unavailable"; fi
+
+    lp="$1/data/nemesis/livepatch"
+    [ ! -L "$lp" ] || return 0
+    # NEMESIS 1.18.0: 128 table/plan rows, 1200/2400 bytes per row.
+    lp_read "$lp/table" 153600 | while IFS=' ' read -r target path stock output key; do
+        lp_target "$target" && lp_md5 "$stock" && lp_md5 "$output" || continue
+        echo "${target##*/} stock=$stock output=$output"
+    done
+
+    work="$lp/work/homeroute"
+    [ ! -L "$lp/work" ] && [ ! -L "$work" ] || return 0
+    if [ ! -L "$work/pkg" ]; then lp_read "$work/pkg/entries" 4096 | lp_version; fi
+    # IFS would collapse adjacent tabs and move the plan state out of column four.
+    tab='	'
+    lp_read "$work/plan" 307200 | while IFS= read -r line; do
+        target=${line%%"$tab"*}
+        lp_target "$target" || continue
+        rest=$line
+        for field in 1 2 3; do
+            case "$rest" in *"$tab"*) rest=${rest#*"$tab"} ;; *) continue 2 ;; esac
+        done
+        state=${rest%%"$tab"*}
+        case "$state" in
+            todo|done|failed) echo "${target##*/} plan=$state" ;;
+        esac
+    done
+}
+# END livepatch report
+
+( livepatch_report "" > "$D/30-livepatch.txt" )
 
 # 05 - each service's own log tail, via the CLI. qname is `<package-id>/<name>` for a
 # package service and a bare name for a system one; `log service` resolves both
@@ -888,7 +1030,7 @@ hardware_inventory_report() {
     return 0
 }
 
-# 30/32 - crashes. Indexed in full, then the plausible ones copied.
+# 31/32 - crashes. Indexed in full, then the plausible ones copied.
 # Selection is by filename, not by content: a .gz record cannot be matched by grep at all,
 # and the big entries (ANRs, watchdog dumps) are exactly the gzipped ones. The record that
 # explains a Manager that will not open need not mention NEMESIS either, so system_server,
@@ -1011,6 +1153,11 @@ done
     echo
     echo "-- livepatch --"
     if [ -x "$N" ]; then "$N" livepatch status; else echo "CLI MISSING"; fi
+    if [ -s "$D/30-livepatch.txt" ]; then
+        echo "CarPlay libraries and retained HomeRoute work: 30-livepatch.txt"
+    else
+        echo "30-livepatch.txt MISSING or empty"
+    fi
     echo
     echo "-- usb wi-fi --"
     echo "packages naming a hotspot or usbwifi:"
