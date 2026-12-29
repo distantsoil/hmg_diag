@@ -4,28 +4,42 @@ on:
   push:
     branches: [master]
 
-concurrency:
-  group: diagnostic-stick-release
-  cancel-in-progress: false
+  pull_request:
+    branches: [master]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Install mksh for the LivePatch fixtures
+        run: sudo apt-get update -qq && sudo apt-get install -y mksh
 
       - name: Verify collector
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 tests/test_hardware_inventory.py
           PYTHONDONTWRITEBYTECODE=1 python3 tests/test_wifi_hardware.py
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/test_livepatch.py
           sh -n NEMESIS.sh
+          mksh -n NEMESIS.sh
           git diff --check
 
+  release:
+    if: github.event_name == 'push'
+    needs: verify
+    permissions:
+      contents: write
+    concurrency:
+      group: diagnostic-stick-release
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

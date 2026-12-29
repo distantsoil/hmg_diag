@@ -71,10 +71,14 @@ main folder of the stick. That folder is what you send.
 
 ## What to send
 
-Send the whole folder.
+**If HomeRoute says “Needs attention”, run the stick before pressing Retry or Remove.**
+Send `30-livepatch.txt` privately with the software version from the head unit and
+the exact message on screen. Retry can replace the error and Remove clears the job.
+If you already removed it, the file can still tell us about the receiver. You don't
+need to reinstall just to collect it.
 
-If you can only send one file, send `10-SUMMARY.txt`. It is short and answers most
-questions. Everything else is the detail behind it.
+For other issues, start with `10-SUMMARY.txt`. If more detail is needed, review the
+[privacy warning](#please-read-this-part) before sharing the folder privately.
 
 ## What it collects
 
@@ -154,6 +158,28 @@ bundle remains sensitive.** This report does not make the folder safe to post pu
 - What is currently patched by LivePatch. (`04-packages.txt`)
 - Which updates this NEMESIS refuses. (`04-packages.txt`)
 - Each service's own recent log. (`05-service-logs.txt`)
+
+**HomeRoute installation failures**
+
+`30-livepatch.txt` answers three questions:
+
+- What did NEMESIS last install? For Launcher, DiPO and the two CarPlay receiver
+  libraries, `stock` and `output` are the MD5 fingerprints recorded in the LivePatch
+  table. `visible` is a fresh fingerprint of each receiver library the stick can see.
+  These are file identifiers, not a compatibility verdict. A failed install can use
+  different files from the ones still installed.
+- Is there a HomeRoute job left? The report looks for its queue state, return code,
+  a known error in the first 64 KiB of the failed job's output, the staged version
+  and each target's progress. Missing data does not mean a step passed. The main
+  LivePatch log can describe an older try.
+- Does the shell treat `|` as a separator between patterns? `pipe-trim` checks
+  how the shell splits a sample line like the ones HomeRoute 1.0.5 reads.
+  `pattern` means that parser may reject a valid line. `literal` means the sample
+  split as intended.
+
+This report doesn't copy the libraries, package ZIPs, raw queue messages or the
+LivePatch table. It doesn't retry, repair or remove anything. The rest of the
+diagnostic folder still contains private information.
 
 **Wi-Fi**
 
