@@ -195,13 +195,16 @@ diagnostic folder still contains private information.
 
 `28-wifi-hardware.txt` keeps three questions separate:
 
-- **Module evidence:** `present/working` requires a built-in interface or positive DHD/SDIO/
-  firmware initialization evidence. `not detected` means an explicit driver no-response
-  failure was retained (for example, DHD power-up retries exhausted); it means no responding
+- **Module evidence:** the current boot's `22-dmesg.txt` is checked first, then the retained
+  boot/kernel logs copied into `32-crash/` from `/data/system/dropbox`. `present/working`
+  requires a built-in interface or positive DHD/SDIO/firmware initialization evidence.
+  `not detected` means an explicit driver no-response failure was retained (for example, DHD
+  power-up retries exhausted) and no positive evidence was found; it means no responding
   module was detected, **not** that the physical module is absent. `unknown` means the
-  evidence is insufficient. A missing `wlan0`, disabled Wi-Fi, feature/driver files, an empty
-  MAC or scan list, and `Hardware(not supported)` alone never prove physical absence.
-  External `rtwlan*` evidence is reported separately and is not built-in `wlan0` proof.
+  evidence is insufficient (including positive and failure markers in different retained
+  boots). A missing `wlan0`, disabled Wi-Fi, feature/driver files, an empty MAC or scan list,
+  and `Hardware(not supported)` alone never prove physical absence. External `rtwlan*`
+  evidence is reported separately and is not built-in `wlan0` proof.
 - **Current radio/AP state:** the snapshot in `27-usb-wifi.txt`, reported independently of
   whether the module worked earlier. `unknown` means no unambiguous state was captured.
 - **Wireless-AA pairing:** the retained request, start response and AP result are independent
@@ -295,7 +298,8 @@ kernel's wireless list skips some Wi-Fi drivers. The bound driver name is the li
 
 - A list of crash records, tombstones and "app not responding" files. (`31-crash-index.txt`)
 - The actual crash records, for the system and for apps, plus anything that mentions
-  NEMESIS. (`32-crash/`)
+  NEMESIS, and the retained boot/kernel logs (`log_*.txt`, `kernel_*.txt`) from the
+  dropbox. (`32-crash/`)
 
 **In short**
 
